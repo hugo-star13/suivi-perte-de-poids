@@ -7,10 +7,10 @@ Application web autonome (HTML / CSS / JS, sans serveur) accessible sur téléph
 ## Fonctionnalités
 
 - **Dashboard dynamique** : calories et macros cibles selon le type de journée (Jour moyen, Training, Off) et suivi de l'avancement quotidien.
-- **Calculateur de macros & Plan métabolique** : calcul du BMR (Mifflin-St Jeor ou Katch-McArdle), du TDEE (automatique ou manuel), du déficit, de la répartition Protéines / Lipides / Glucides, de la modulation cyclique Training / Off et du plan de progression sur 12–16 semaines.
+- **Calculateur de macros & Plan métabolique** : calcul du BMR (Mifflin-St Jeor ou Katch-McArdle via masse maigre kg ou MG %), du TDEE (automatique ou manuel), du déficit, de la répartition Protéines / Lipides / Glucides, de la modulation cyclique Training / Off et du plan de progression sur 12–16 semaines.
 - **Journal calorique** : ajout et suppression de repas avec jauge par rapport à la cible du jour.
 - **Menu & Courses (Batch Cooking)** : rotation hebdomadaire (lots A/B), checklist de préparation du dimanche et export JSON de la liste de courses prêt à copier pour **Google Keep Notes**.
-- **Mesures & Courbes** : historique des pesées (poids, masse grasse, masse musculaire, masse maigre calculée, eau) et courbe SVG dynamique avec ligne d'objectif.
+- **Mesures & Courbes** : historique des pesées (poids, masse grasse, masse musculaire, masse maigre saisie ou calculée, eau) et courbes SVG dynamiques avec lignes d'objectif/référence.
 - **Sauvegarde & Restauration (.json)** : export/import complet des données (profil, type de journée, rotation, repas, mesures, coches) avec validation stricte du schéma et compatibilité v1/v2.
 
 ## Déployer sur GitHub Pages

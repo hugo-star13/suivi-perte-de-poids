@@ -456,6 +456,10 @@
               <input id="pBodyFat" type="number" min="3" max="65" step="0.1" placeholder="Ex. 20" />
             </div>
             <div class="field">
+              <label for="pLeanMass">Masse maigre kg (opt.)</label>
+              <input id="pLeanMass" type="number" min="20" max="200" step="0.1" placeholder="Auto si MG % saisie" />
+            </div>
+            <div class="field">
               <label for="pActivity">Niveau d'activité (NEAT + sport)</label>
               <select id="pActivity">
                 <option value="1.2">Sédentaire (peu/pas d'exercice)</option>
@@ -493,7 +497,7 @@
 
           <label class="checkbox-row" for="pUseKatch">
             <input id="pUseKatch" type="checkbox" />
-            <span>Utiliser Katch-McArdle si la masse grasse (%) est renseignée</span>
+            <span>Utiliser Katch-McArdle si la masse maigre (kg) ou la masse grasse (%) est renseignée</span>
           </label>
           <p class="error-text hidden" id="profileFormError"></p>
 
@@ -639,6 +643,10 @@
               <input id="mMuscle" type="number" step="0.1" min="0" max="95" placeholder="Optionnel" />
             </div>
             <div class="field">
+              <label for="mLean">Masse maigre (kg)</label>
+              <input id="mLean" type="number" step="0.1" min="20" max="200" placeholder="Auto si MG % saisie" />
+            </div>
+            <div class="field">
               <label for="mWater">Eau (%)</label>
               <input id="mWater" type="number" step="0.1" min="0" max="85" placeholder="Optionnel" />
             </div>
@@ -652,6 +660,7 @@
               <button class="pill active" data-metric="weight" type="button">Poids (kg)</button>
               <button class="pill" data-metric="fat" type="button">MG (%)</button>
               <button class="pill" data-metric="muscle" type="button">Muscle (%)</button>
+              <button class="pill" data-metric="lean" type="button">Masse maigre (kg)</button>
             </div>
           </div>
           <svg id="weightChart" viewBox="0 0 640 230" role="img" aria-label="Graphique d'évolution des mesures" style="width:100%;height:auto;background:var(--surface-2);border-radius:10px;"></svg>
@@ -718,6 +727,7 @@
       weightKg: 80,
       targetWeightKg: 74,
       bodyFatPct: null,
+      leanMassKg: null,
       useKatch: false,
       activity: 1.55,
       tdeeOverride: null,
@@ -888,6 +898,15 @@
         bodyFatPct = bf;
       }
 
+      let leanMassKg = null;
+      if (raw.leanMassKg !== null && raw.leanMassKg !== undefined && String(raw.leanMassKg).trim() !== "") {
+        const lm = Number(raw.leanMassKg);
+        if (!Number.isFinite(lm) || lm < 20 || lm > 200 || lm >= weightKg) {
+          throw new Error("Masse maigre hors bornes (20–200 kg, inférieure au poids).");
+        }
+        leanMassKg = lm;
+      }
+
       const activity = Number(raw.activity);
       if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) throw new Error("Niveau d'activité invalide.");
 
@@ -919,6 +938,7 @@
         weightKg,
         targetWeightKg,
         bodyFatPct,
+        leanMassKg,
         useKatch: Boolean(raw.useKatch),
         activity,
         tdeeOverride,
@@ -981,6 +1001,7 @@
       const fat = Number(m.fat || 0);
       const muscle = Number(m.muscle || 0);
       const water = Number(m.water || 0);
+      const lean = Number(m.lean || 0);
       if (
         !Number.isFinite(fat) || fat < 0 || fat > 70 ||
         !Number.isFinite(muscle) || muscle < 0 || muscle > 95 ||
@@ -988,12 +1009,16 @@
       ) {
         throw new Error(`Pourcentages hors bornes sur la mesure #${idx + 1}.`);
       }
+      if (!Number.isFinite(lean) || lean < 0 || lean > 200 || (lean > 0 && lean >= weight)) {
+        throw new Error(`Masse maigre invalide sur la mesure #${idx + 1} (doit être inférieure au poids).`);
+      }
       return {
         id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
         date: m.date,
         weight,
         fat,
         muscle,
+        lean,
         water
       };
     }
@@ -1007,10 +1032,32 @@
     let lastBackupIso = safeStorageGet("seche_last_backup") || "";
     let currentMetric = "weight";
 
+    function getMeasureLeanKg(m) {
+      if (typeof m.lean === "number" && m.lean > 0) return m.lean;
+      if (typeof m.fat === "number" && m.fat > 0) return Number((m.weight * (1 - m.fat / 100)).toFixed(1));
+      return 0;
+    }
+
+    function getProfileLeanKg(prof) {
+      if (typeof prof.leanMassKg === "number" && prof.leanMassKg > 0 && prof.leanMassKg < prof.weightKg) {
+        return prof.leanMassKg;
+      }
+      if (typeof prof.bodyFatPct === "number" && prof.bodyFatPct > 0 && prof.bodyFatPct < 70) {
+        return Number((prof.weightKg * (1 - prof.bodyFatPct / 100)).toFixed(1));
+      }
+      return null;
+    }
+
+    function getChartMetricValue(m, metric) {
+      if (metric === "lean") return getMeasureLeanKg(m);
+      return typeof m[metric] === "number" ? m[metric] : 0;
+    }
+
     function computeTargets(prof) {
-      const useKatch = Boolean(prof.useKatch && prof.bodyFatPct && prof.bodyFatPct > 0 && prof.bodyFatPct < 70);
+      const leanKg = getProfileLeanKg(prof);
+      const useKatch = Boolean(prof.useKatch && leanKg !== null);
       const bmr = useKatch
-        ? Math.round(370 + 21.6 * (prof.weightKg * (1 - prof.bodyFatPct / 100)))
+        ? Math.round(370 + 21.6 * leanKg)
         : Math.round(10 * prof.weightKg + 6.25 * prof.heightCm - 5 * prof.age + (prof.sex === "female" ? -161 : 5));
       const bmrMethod = useKatch ? "Katch-McArdle" : "Mifflin-St Jeor";
       const tdeeAuto = round25(bmr * prof.activity);
@@ -1047,7 +1094,7 @@
       };
 
       return {
-        bmr, bmrMethod, tdee, tdeeAuto, hasManualTdee,
+        bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
         deficit: prof.deficit, kcalAvg, calcKcal,
         p, l, g, pPct, lPct, gPct,
         trainDays: prof.trainDays, offDays,
@@ -1128,6 +1175,7 @@
       document.getElementById("pWeight").value = prof.weightKg;
       document.getElementById("pTargetWeight").value = prof.targetWeightKg;
       document.getElementById("pBodyFat").value = prof.bodyFatPct === null ? "" : prof.bodyFatPct;
+      document.getElementById("pLeanMass").value = prof.leanMassKg === null ? "" : prof.leanMassKg;
       document.getElementById("pUseKatch").checked = Boolean(prof.useKatch);
       document.getElementById("pActivity").value = String(prof.activity);
       document.getElementById("pTdeeOverride").value = prof.tdeeOverride === null ? "" : prof.tdeeOverride;
@@ -1148,6 +1196,7 @@
         weightKg: document.getElementById("pWeight").value,
         targetWeightKg: document.getElementById("pTargetWeight").value,
         bodyFatPct: document.getElementById("pBodyFat").value.trim() === "" ? null : document.getElementById("pBodyFat").value,
+        leanMassKg: document.getElementById("pLeanMass").value.trim() === "" ? null : document.getElementById("pLeanMass").value,
         useKatch: document.getElementById("pUseKatch").checked,
         activity: document.getElementById("pActivity").value,
         tdeeOverride: document.getElementById("pTdeeOverride").value.trim() === "" ? null : document.getElementById("pTdeeOverride").value,
@@ -1162,7 +1211,9 @@
     function renderCalculatorPreview(prof) {
       const calc = computeTargets(prof);
       document.getElementById("calcBmr").textContent = `${formatInt(calc.bmr)} kcal`;
-      document.getElementById("calcBmrMethod").textContent = calc.bmrMethod;
+      document.getElementById("calcBmrMethod").textContent = calc.leanKg !== null
+        ? `${calc.bmrMethod} · LBM ${formatDec(calc.leanKg, 1)} kg`
+        : calc.bmrMethod;
       document.getElementById("calcTdee").textContent = `${formatInt(calc.tdee)} kcal`;
       document.getElementById("calcTdeeMode").textContent = calc.hasManualTdee ? "Manuel" : "Auto (BMR × activité)";
       document.getElementById("calcDeficit").textContent = `-${formatInt(calc.deficit)} kcal/j`;
@@ -1210,7 +1261,7 @@
       }
     }
 
-    ["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pBodyFat", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficit", "pProtPerKg", "pFatPerKg", "pCycleDelta"]
+    ["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pBodyFat", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficit", "pProtPerKg", "pFatPerKg", "pCycleDelta"]
       .forEach(id => {
         const el = document.getElementById(id);
         el.addEventListener("input", updateLiveCalculatorPreview);
@@ -1223,7 +1274,10 @@
         toast("Aucune pesée enregistrée");
         return;
       }
-      document.getElementById("pWeight").value = series[series.length - 1].weight.toFixed(1);
+      const last = series[series.length - 1];
+      document.getElementById("pWeight").value = last.weight.toFixed(1);
+      if (last.fat > 0) document.getElementById("pBodyFat").value = last.fat.toFixed(1);
+      if (last.lean > 0) document.getElementById("pLeanMass").value = last.lean.toFixed(1);
       updateLiveCalculatorPreview();
       toast("Dernière pesée reprise");
     });
@@ -1423,6 +1477,7 @@
         weight: Number(m.weight),
         fat: Number(m.fat || 0),
         muscle: Number(m.muscle || 0),
+        lean: Number(m.lean || 0),
         water: Number(m.water || 0)
       }));
     }
@@ -1452,7 +1507,8 @@
           `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
       } else {
         document.getElementById("measureTable").innerHTML = sorted.map(m => {
-          const lean = m.fat ? formatDec(m.weight * (1 - m.fat / 100), 1) : "—";
+          const leanVal = getMeasureLeanKg(m);
+          const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
           return `<tr>
             <td class="nums">${escapeHtml(m.date)}</td>
             <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
@@ -1469,24 +1525,36 @@
     function renderChart() {
       const svg = document.getElementById("weightChart");
       const allSeries = getMeasuresChronological();
-      const series = allSeries.filter(m => typeof m[currentMetric] === "number" && m[currentMetric] > 0);
+      const series = allSeries.filter(m => getChartMetricValue(m, currentMetric) > 0);
+      const profileLeanKg = currentMetric === "lean" ? getProfileLeanKg(profile) : null;
 
       if (!series.length) {
-        const msg = allSeries.length
+        let msg = allSeries.length
           ? "Aucune donnée renseignée pour cet indicateur."
           : "Ajoutez une mesure pour afficher la courbe d'évolution.";
-        svg.innerHTML = `<text x="320" y="118" text-anchor="middle" font-size="13" fill="currentColor" opacity="0.65">${escapeHtml(msg)}</text>`;
+        if (currentMetric === "lean") {
+          msg = "Renseignez la masse maigre (kg) ou la MG (%) dans vos pesées pour afficher la courbe.";
+          if (profileLeanKg !== null) {
+            msg += ` (Réf. profil : ${formatDec(profileLeanKg, 1)} kg)`;
+          }
+        }
+        svg.innerHTML = `<text x="320" y="118" text-anchor="middle" font-size="12.5" fill="currentColor" opacity="0.65">${escapeHtml(msg)}</text>`;
         return;
       }
 
-      const vals = series.map(m => m[currentMetric]);
-      const color = currentMetric === "weight" ? "var(--accent)" : currentMetric === "fat" ? "var(--fat)" : "var(--protein)";
+      const vals = series.map(m => getChartMetricValue(m, currentMetric));
+      const color = currentMetric === "weight" ? "var(--accent)" : currentMetric === "fat" ? "var(--fat)" : currentMetric === "lean" ? "var(--carb)" : "var(--protein)";
       let minV = Math.floor(Math.min(...vals) - 1);
       let maxV = Math.ceil(Math.max(...vals) + 1);
       const hasTarget = currentMetric === "weight" && profile.targetWeightKg > 0;
+      const hasLeanRef = currentMetric === "lean" && profileLeanKg !== null;
       if (hasTarget) {
         minV = Math.floor(Math.min(minV, profile.targetWeightKg - 1));
         maxV = Math.ceil(Math.max(maxV, profile.targetWeightKg + 1));
+      }
+      if (hasLeanRef) {
+        minV = Math.floor(Math.min(minV, profileLeanKg - 1));
+        maxV = Math.ceil(Math.max(maxV, profileLeanKg + 1));
       }
       const span = Math.max(2, maxV - minV);
       const yFor = v => 184 - ((v - minV) / span) * 144;
@@ -1505,12 +1573,18 @@
         grid += `<line x1="52" y1="${yGoal}" x2="596" y2="${yGoal}" stroke="var(--protein)" stroke-dasharray="5,5" stroke-width="1.5" />
                  <text x="594" y="${yGoal - 5}" text-anchor="end" font-size="11" fill="var(--protein)">${escapeHtml(goalLabel)}</text>`;
       }
+      if (hasLeanRef) {
+        const yRef = yFor(profileLeanKg);
+        const refLabel = `Réf. ${formatDec(profileLeanKg, 1)} kg`;
+        grid += `<line x1="52" y1="${yRef}" x2="596" y2="${yRef}" stroke="var(--protein)" stroke-dasharray="5,5" stroke-width="1.5" />
+                 <text x="594" y="${yRef - 5}" text-anchor="end" font-size="11" fill="var(--protein)">${escapeHtml(refLabel)}</text>`;
+      }
 
       const line = series.length > 1
-        ? `<polyline fill="none" stroke="${color}" stroke-width="3" points="${series.map((m, i) => `${xFor(i)},${yFor(m[currentMetric])}`).join(" ")}" />`
+        ? `<polyline fill="none" stroke="${color}" stroke-width="3" points="${series.map((m, i) => `${xFor(i)},${yFor(getChartMetricValue(m, currentMetric))}`).join(" ")}" />`
         : "";
       const dots = series.map((m, i) =>
-        `<circle cx="${xFor(i)}" cy="${yFor(m[currentMetric])}" r="4.5" fill="${color}"><title>${escapeHtml(m.date)} : ${formatDec(m[currentMetric], 1)}</title></circle>`
+        `<circle cx="${xFor(i)}" cy="${yFor(getChartMetricValue(m, currentMetric))}" r="4.5" fill="${color}"><title>${escapeHtml(m.date)} : ${formatDec(getChartMetricValue(m, currentMetric), 1)}</title></circle>`
       ).join("");
 
       const labelIndices = series.length <= 5
@@ -1548,10 +1622,11 @@
           weight: document.getElementById("mWeight").value,
           fat: document.getElementById("mFat").value,
           muscle: document.getElementById("mMuscle").value,
+          lean: document.getElementById("mLean").value,
           water: document.getElementById("mWater").value
         }, measures.length);
         measures.push(entry);
-        ["mWeight", "mFat", "mMuscle", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
+        ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
         persistState();
         renderMeasuresTable();
         renderChart();
