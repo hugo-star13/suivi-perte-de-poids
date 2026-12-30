@@ -13,13 +13,6 @@ Application web autonome (HTML / CSS / JS, sans serveur) accessible sur téléph
 - **Mesures & Courbes** : historique des pesées (poids, masse grasse, masse musculaire, masse maigre saisie ou calculée, eau) et courbes SVG dynamiques avec lignes d'objectif/référence.
 - **Sauvegarde & Restauration (.json)** : export/import complet des données (profil, type de journée, rotation, repas, mesures, coches) avec validation stricte du schéma et compatibilité v1/v2.
 
-## Déployer sur GitHub Pages
-
-1. Poussez ce dépôt sur GitHub (branche `main`).
-2. Allez dans **Settings → Pages**.
-3. Dans **Build and deployment**, choisissez **Deploy from a branch**, branche **`main`**, dossier **`/ (root)`**, puis cliquez sur **Save**.
-4. Après quelques instants, la page est accessible à l'adresse `https://<utilisateur>.github.io/<nom-du-depot>/`.
-
 ## Installer sur téléphone
 
 Ouvrez l'URL GitHub Pages dans le navigateur de votre téléphone puis utilisez **Ajouter à l'écran d'accueil** pour l'utiliser comme une application.
