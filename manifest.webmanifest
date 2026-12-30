@@ -1,0 +1,18 @@
+{
+  "name": "Suivi Perte de Poids",
+  "short_name": "Suivi Poids",
+  "description": "Calculateur de macros, journal calorique, batch cooking et suivi des mesures.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
