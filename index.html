@@ -350,9 +350,14 @@
         <div class="card">
           <div class="log-head-row">
             <h2 style="margin:0;">Journal du jour &amp; Ajout rapide (repas de la semaine)</h2>
-            <div class="log-date-field">
-              <label for="logDate">Date</label>
-              <input id="logDate" type="date" aria-label="Date du journal" />
+            <div class="log-date-controls">
+              <div class="log-date-field">
+                <label for="logDate">Date</label>
+                <button class="secondary icon-nav-btn" id="logDatePrevBtn" type="button" aria-label="Jour précédent" title="Jour précédent">◀</button>
+                <input id="logDate" type="date" aria-label="Date du journal" />
+                <button class="secondary icon-nav-btn" id="logDateNextBtn" type="button" aria-label="Jour suivant" title="Jour suivant">▶</button>
+              </div>
+              <button class="secondary" id="copyYesterdayBtn" type="button">Copier hier</button>
             </div>
           </div>
           <p class="muted" style="margin:0 0 10px;">
@@ -440,6 +445,16 @@
                 <div class="field">
                   <label for="mealG">Glucides (g, opt.)</label>
                   <input id="mealG" type="number" min="0" max="1500" step="0.1" placeholder="Ex. 40" />
+                </div>
+                <div class="field">
+                  <label for="mealSlot">Créneau repas (opt.)</label>
+                  <select id="mealSlot">
+                    <option value="">Non classé</option>
+                    <option value="petit_dej">Petit-déjeuner</option>
+                    <option value="dejeuner">Déjeuner</option>
+                    <option value="diner">Dîner</option>
+                    <option value="collation">Collation</option>
+                  </select>
                 </div>
                 <button class="secondary" id="addMealBtn" type="button">+ Ajouter (hors repas)</button>
               </div>

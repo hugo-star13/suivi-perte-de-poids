@@ -23,6 +23,19 @@ export const DEFAULT_PROFILE = {
 
 const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
 
+export const MEAL_SLOTS = {
+  petit_dej: { id: "petit_dej", label: "Petit-déjeuner" },
+  dejeuner: { id: "dejeuner", label: "Déjeuner" },
+  diner: { id: "diner", label: "Dîner" },
+  collation: { id: "collation", label: "Collation" }
+};
+
+export const MEAL_SLOT_ORDER = ["petit_dej", "dejeuner", "diner", "collation"];
+
+export function normalizeMealSlot(slot) {
+  return (typeof slot === "string" && Object.prototype.hasOwnProperty.call(MEAL_SLOTS, slot)) ? slot : "";
+}
+
 export const META_PHASES = {
   s1_s3: {
     id: "s1_s3",
@@ -263,8 +276,80 @@ export function validateMealEntry(m, idx = 0) {
   }
   const dateStr = (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd();
   const source = m.source === "plan" ? "plan" : "extra";
+  const slot = normalizeMealSlot(m.slot);
   const id = rawId || `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
-  return { id, date: dateStr, name: cleanName, kcal, p, l, g, source };
+  return { id, date: dateStr, name: cleanName, kcal, p, l, g, source, slot };
+}
+
+function makeUniqueEntryId(prefix, dateStr, idx, existingIds) {
+  const used = existingIds instanceof Set ? existingIds : new Set();
+  let candidate = `${prefix}_${dateStr}_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+  let attempt = 0;
+  while (used.has(candidate)) {
+    attempt += 1;
+    candidate = `${prefix}_${dateStr}_${Date.now().toString(36)}_${idx}_${attempt}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+export function updateMealEntry(meals, id, patch) {
+  if (!Array.isArray(meals)) throw new Error("Liste de repas invalide.");
+  const idx = meals.findIndex(m => m && m.id === id);
+  if (idx === -1) throw new Error("Repas introuvable.");
+  const existing = meals[idx];
+  const rawKcal = (patch && Object.prototype.hasOwnProperty.call(patch, "kcal")) ? patch.kcal : existing.kcal;
+  const kcalVal = (typeof rawKcal === "string" && rawKcal.trim() === "") ? NaN : rawKcal;
+  const candidate = {
+    ...existing,
+    ...(patch || {}),
+    id: existing.id,
+    source: existing.source,
+    kcal: kcalVal
+  };
+  const validated = validateMealEntry(candidate, idx);
+  const next = meals.slice();
+  next[idx] = validated;
+  return next;
+}
+
+export function updateMeasureEntry(measures, id, patch) {
+  if (!Array.isArray(measures)) throw new Error("Liste de mesures invalide.");
+  const idx = measures.findIndex(m => m && m.id === id);
+  if (idx === -1) throw new Error("Mesure introuvable.");
+  const existing = measures[idx];
+  const candidate = {
+    ...existing,
+    ...(patch || {}),
+    id: existing.id
+  };
+  const validated = validateMeasureEntry(candidate, idx);
+  const next = measures.slice();
+  next[idx] = validated;
+  return next;
+}
+
+export function cloneMealEntry(meal, targetYmd, existingIds = new Set(), idx = 0) {
+  if (!isValidCalendarDate(targetYmd)) {
+    throw new Error("Date cible invalide.");
+  }
+  const normalized = validateMealEntry(meal, idx);
+  const freshId = makeUniqueEntryId("ml", targetYmd, idx, existingIds);
+  return {
+    ...normalized,
+    id: freshId,
+    date: targetYmd
+  };
+}
+
+export function cloneMealsForDate(meals, sourceYmd, targetYmd) {
+  if (!Array.isArray(meals)) return [];
+  if (!isValidCalendarDate(sourceYmd) || !isValidCalendarDate(targetYmd)) {
+    throw new Error("Date calendaire invalide.");
+  }
+  const existingIds = new Set(meals.map(m => m && m.id).filter(Boolean));
+  const sourceMeals = meals.filter(m => m && (m.date || "") === sourceYmd);
+  return sourceMeals.map((m, idx) => cloneMealEntry(m, targetYmd, existingIds, idx));
 }
 
 export function getMeasureLeanKg(m) {

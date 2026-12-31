@@ -321,6 +321,94 @@ button.del-btn {
   padding: 6px 10px;
   min-height: 36px;
 }
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+button.row-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 6px 8px;
+  min-width: 34px;
+  min-height: 36px;
+  line-height: 1;
+}
+button.row-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+tr.meal-slot-header td {
+  background: var(--surface-2);
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.meal-slot-header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+tr.inline-edit-row td {
+  background: var(--surface-2);
+  padding: 10px;
+}
+.inline-edit-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  align-items: end;
+}
+.inline-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.inline-edit-field.wide {
+  grid-column: span 2;
+}
+.inline-edit-field label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.inline-edit-field input,
+.inline-edit-field select {
+  padding: 7px 9px;
+  font-size: 0.9rem;
+  background: var(--surface);
+}
+.inline-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.inline-edit-actions button {
+  padding: 7px 12px;
+  font-size: 0.84rem;
+  min-height: 36px;
+}
+@media (max-width: 480px) {
+  .inline-edit-field.wide {
+    grid-column: span 1;
+  }
+}
 input, textarea, select {
   width: 100%;
   padding: 9px 11px;
@@ -532,6 +620,12 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
   min-width: 120px;
   max-width: 100%;
 }
+.off-slot-select {
+  width: auto;
+  flex: 1 1 130px;
+  min-width: 120px;
+  max-width: 100%;
+}
 .off-search-actions {
   display: flex;
   flex-wrap: wrap;
@@ -611,11 +705,17 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
   gap: 10px;
   margin-bottom: 12px;
 }
-.log-date-field {
+.log-date-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.log-date-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   max-width: 100%;
 }
@@ -628,8 +728,14 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 }
 .log-date-field input[type="date"] {
   width: auto;
-  min-width: 145px;
+  min-width: 138px;
   max-width: 100%;
+}
+button.icon-nav-btn {
+  padding: 8px 10px;
+  min-width: 36px;
+  min-height: 38px;
+  line-height: 1;
 }
 .scanner-modal-card {
   max-width: 460px;

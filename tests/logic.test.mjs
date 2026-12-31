@@ -5,9 +5,16 @@ import {
   DEFAULT_PROFILE,
   MAX_MEAL_NAME_LEN,
   MAX_ENTRY_ID_LEN,
+  MEAL_SLOTS,
+  MEAL_SLOT_ORDER,
+  normalizeMealSlot,
   validateProfile,
   validateMealEntry,
   validateMeasureEntry,
+  updateMealEntry,
+  updateMeasureEntry,
+  cloneMealEntry,
+  cloneMealsForDate,
   getProfileMusclePct,
   computeWeightTrendSeries,
   computeWeightTrendSummary,
@@ -481,7 +488,6 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
   }
 });
 
-<<<<<<< HEAD
 test("vendored barcode-detector ponyfill exports BarcodeDetector and setZXingModuleOverrides", async () => {
   const mod = await import("../js/vendor/barcode-detector/pure.js");
   assert.equal(typeof mod.BarcodeDetector, "function");
@@ -975,4 +981,119 @@ test("renderWeightChart uses proportional calendar spacing, preserves EWMA acros
   });
   assert.equal(svgSingle.classList.contains("is-empty"), true);
   assert.ok(svgSingle.innerHTML.includes("1 seule date mesurée"));
+});
+
+test("validateMealEntry normalizes meal slots and preserves backward compatibility", () => {
+  assert.deepEqual(MEAL_SLOT_ORDER, ["petit_dej", "dejeuner", "diner", "collation"]);
+  assert.ok(MEAL_SLOTS.petit_dej && MEAL_SLOTS.dejeuner && MEAL_SLOTS.diner && MEAL_SLOTS.collation);
+
+  for (const slot of MEAL_SLOT_ORDER) {
+    const entry = validateMealEntry({ id: `m_${slot}`, date: "2026-12-30", name: "Test", kcal: 300, p: 20, l: 10, g: 30, source: "plan", slot });
+    assert.equal(entry.slot, slot);
+  }
+
+  const missingSlot = validateMealEntry({ id: "m_legacy", date: "2026-12-30", name: "Legacy", kcal: 250, p: 15, l: 8, g: 25, source: "extra" });
+  assert.equal(missingSlot.slot, "");
+
+  const unknownSlot = validateMealEntry({ id: "m_unknown", date: "2026-12-30", name: "Unknown", kcal: 250, slot: "midnight_snack" });
+  assert.equal(unknownSlot.slot, "");
+  assert.equal(normalizeMealSlot(null), "");
+});
+
+test("validateBackupObject round-trips meal slots and defaults legacy entries", () => {
+  const snap = createDemoSnapshot("2026-12-30");
+  snap.meals[0].slot = "petit_dej";
+  snap.meals[1].slot = "dejeuner";
+  delete snap.meals[2].slot;
+  snap.meals[3].slot = "invalid_slot";
+
+  const backup = buildBackupObject(snap);
+  const validated = validateBackupObject(backup);
+  assert.equal(validated.meals[0].slot, "petit_dej");
+  assert.equal(validated.meals[1].slot, "dejeuner");
+  assert.equal(validated.meals[2].slot, "");
+  assert.equal(validated.meals[3].slot, "");
+});
+
+test("updateMealEntry preserves id and source and validates bounds", () => {
+  const initial = [
+    validateMealEntry({ id: "ml_1", date: "2026-12-30", name: "Poulet riz", kcal: 550, p: 45, l: 12, g: 60, source: "plan", slot: "dejeuner" })
+  ];
+  const updated = updateMealEntry(initial, "ml_1", {
+    id: "hacked_id",
+    source: "extra",
+    name: "Poulet riz ajusté",
+    kcal: "600",
+    p: "50",
+    l: "14",
+    g: "65",
+    slot: "diner"
+  });
+  assert.equal(updated[0].id, "ml_1");
+  assert.equal(updated[0].source, "plan");
+  assert.equal(updated[0].name, "Poulet riz ajusté");
+  assert.equal(updated[0].kcal, 600);
+  assert.equal(updated[0].p, 50);
+  assert.equal(updated[0].l, 14);
+  assert.equal(updated[0].g, 65);
+  assert.equal(updated[0].slot, "diner");
+
+  assert.throws(() => updateMealEntry(initial, "ml_1", { name: "   " }), /sans nom/);
+  assert.throws(() => updateMealEntry(initial, "ml_1", { kcal: "" }), /Calories invalides/);
+  assert.throws(() => updateMealEntry(initial, "ml_1", { kcal: 15000 }), /Calories invalides/);
+  assert.throws(() => updateMealEntry(initial, "ml_1", { p: 600 }), /Protéines invalides/);
+  assert.throws(() => updateMealEntry(initial, "missing", { kcal: 500 }), /introuvable/);
+});
+
+test("updateMeasureEntry preserves id and validates weigh-in bounds", () => {
+  const initial = [
+    validateMeasureEntry({ id: "m_1", date: "2026-12-29", weight: 82.4, fat: 20.1, muscle: 42.0, lean: 65.8, water: 57.5 })
+  ];
+  const updated = updateMeasureEntry(initial, "m_1", {
+    id: "changed_id",
+    date: "2026-12-30",
+    weight: "81.9",
+    fat: "19.8",
+    muscle: "42.3",
+    lean: "65.7",
+    water: "57.8"
+  });
+  assert.equal(updated[0].id, "m_1");
+  assert.equal(updated[0].date, "2026-12-30");
+  assert.equal(updated[0].weight, 81.9);
+  assert.equal(updated[0].fat, 19.8);
+  assert.equal(updated[0].muscle, 42.3);
+  assert.equal(updated[0].lean, 65.7);
+  assert.equal(updated[0].water, 57.8);
+
+  assert.throws(() => updateMeasureEntry(initial, "m_1", { weight: 20 }), /Poids hors bornes/);
+  assert.throws(() => updateMeasureEntry(initial, "m_1", { date: "2026-02-30" }), /Date calendaire invalide/);
+  assert.throws(() => updateMeasureEntry(initial, "m_1", { lean: 90 }), /Masse maigre invalide/);
+  assert.throws(() => updateMeasureEntry(initial, "missing", { weight: 80 }), /introuvable/);
+});
+
+test("cloneMealsForDate and cloneMealEntry clone meals with fresh unique IDs", () => {
+  const meals = [
+    validateMealEntry({ id: "ml_a", date: "2026-12-29", name: "Omelette", kcal: 380, p: 28, l: 18, g: 12, source: "plan", slot: "petit_dej" }),
+    validateMealEntry({ id: "ml_b", date: "2026-12-29", name: "Poulet quinoa", kcal: 540, p: 46, l: 12, g: 58, source: "plan", slot: "dejeuner" }),
+    validateMealEntry({ id: "ml_c", date: "2026-12-30", name: "Yaourt", kcal: 150, p: 12, l: 4, g: 15, source: "extra", slot: "collation" })
+  ];
+
+  const cloned = cloneMealsForDate(meals, "2026-12-29", "2026-12-30");
+  assert.equal(cloned.length, 2);
+  const allIds = new Set([...meals.map(m => m.id), ...cloned.map(m => m.id)]);
+  assert.equal(allIds.size, meals.length + cloned.length);
+  assert.equal(cloned[0].date, "2026-12-30");
+  assert.equal(cloned[0].name, "Omelette");
+  assert.equal(cloned[0].slot, "petit_dej");
+  assert.equal(cloned[0].source, "plan");
+  assert.equal(cloned[1].date, "2026-12-30");
+  assert.equal(cloned[1].slot, "dejeuner");
+
+  assert.deepEqual(cloneMealsForDate(meals, "2026-12-20", "2026-12-30"), []);
+
+  const dup = cloneMealEntry(meals[2], "2026-12-30", allIds);
+  assert.notEqual(dup.id, meals[2].id);
+  assert.equal(dup.name, "Yaourt");
+  assert.equal(dup.slot, "collation");
 });
