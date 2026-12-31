@@ -1,4 +1,4 @@
-import { getTodayYmd, dedupeEntriesById } from "./utils.js";
+import { getTodayYmd, isValidCalendarDate, dedupeEntriesById } from "./utils.js";
 import {
   DEFAULT_PROFILE,
   META_PHASES,
@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   profile: "seche_profile",
   dayType: "seche_day_type",
   metaPhase: "seche_meta_phase",
+  phaseStartedAt: "seche_phase_started_at",
+  phaseSuggestDismissed: "seche_phase_suggest_dismissed",
   rotation: "seche_rot",
   meals: "seche_meals",
   measures: "seche_measures",
@@ -29,6 +31,7 @@ export const SYNC_STORAGE_KEYS = new Set([
   STORAGE_KEYS.profile,
   STORAGE_KEYS.dayType,
   STORAGE_KEYS.metaPhase,
+  STORAGE_KEYS.phaseStartedAt,
   STORAGE_KEYS.rotation,
   STORAGE_KEYS.meals,
   STORAGE_KEYS.measures,
@@ -43,6 +46,8 @@ const WIPE_STORAGE_KEYS = [
   STORAGE_KEYS.profile,
   STORAGE_KEYS.dayType,
   STORAGE_KEYS.metaPhase,
+  STORAGE_KEYS.phaseStartedAt,
+  STORAGE_KEYS.phaseSuggestDismissed,
   STORAGE_KEYS.rotation,
   STORAGE_KEYS.meals,
   STORAGE_KEYS.measures,
@@ -121,6 +126,11 @@ export function loadInitialMetaPhase() {
   return META_PHASES[ph] ? ph : "s1_s3";
 }
 
+export function loadInitialPhaseStartedAt() {
+  const val = safeStorageGet(STORAGE_KEYS.phaseStartedAt) || "";
+  return isValidCalendarDate(val) ? val : "";
+}
+
 export function loadInitialRotationIdx() {
   return Math.max(0, Math.floor(Number(safeStorageGet(STORAGE_KEYS.rotation) || 0) || 0));
 }
@@ -171,6 +181,11 @@ export function persistAllState(state) {
   safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(state.profile));
   safeStorageSet(STORAGE_KEYS.dayType, state.dayType);
   safeStorageSet(STORAGE_KEYS.metaPhase, state.metaPhase);
+  if (state.phaseStartedAt && isValidCalendarDate(state.phaseStartedAt)) {
+    safeStorageSet(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
+  } else {
+    safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
+  }
   safeStorageSet(STORAGE_KEYS.rotation, String(state.rotationIdx));
   safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(state.meals));
   safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(state.measures));
@@ -192,6 +207,7 @@ export function persistAllState(state) {
       profile: state.profile,
       dayType: state.dayType,
       metaPhase: state.metaPhase,
+      phaseStartedAt: state.phaseStartedAt || "",
       rotationIdx: state.rotationIdx,
       meals: state.meals,
       measures: state.measures,
@@ -281,6 +297,7 @@ export async function hydrateFromIdbIfEmpty() {
         profile: snap.profile || DEFAULT_PROFILE,
         dayType: snap.dayType || "avg",
         metaPhase: snap.metaPhase || "s1_s3",
+        phaseStartedAt: snap.phaseStartedAt || "",
         rotationIdx: Number(snap.rotationIdx || 0),
         meals: Array.isArray(snap.meals) ? snap.meals : [],
         measures: Array.isArray(snap.measures) ? snap.measures : [],
@@ -295,6 +312,8 @@ export async function hydrateFromIdbIfEmpty() {
     safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(valid.profile));
     safeStorageSet(STORAGE_KEYS.dayType, valid.dayType);
     safeStorageSet(STORAGE_KEYS.metaPhase, valid.metaPhase);
+    if (valid.phaseStartedAt) safeStorageSet(STORAGE_KEYS.phaseStartedAt, valid.phaseStartedAt);
+    else safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
     safeStorageSet(STORAGE_KEYS.rotation, String(valid.rotationIdx));
     safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(valid.meals));
     safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(valid.measures));
@@ -341,6 +360,7 @@ export function buildBackupObject(state) {
       profile: state.profile,
       dayType: state.dayType,
       metaPhase: state.metaPhase,
+      phaseStartedAt: state.phaseStartedAt || "",
       rotationIdx: state.rotationIdx,
       meals: state.meals,
       measures: state.measures,
@@ -380,6 +400,14 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     }
     nextMetaPhase = d.metaPhase;
   }
+  let nextPhaseStartedAt = "";
+  if (d.phaseStartedAt !== undefined && d.phaseStartedAt !== null && String(d.phaseStartedAt).trim() !== "") {
+    const cleanPs = String(d.phaseStartedAt).trim();
+    if (!isValidCalendarDate(cleanPs)) {
+      throw new Error("'phaseStartedAt' invalide.");
+    }
+    nextPhaseStartedAt = cleanPs;
+  }
   const cleanSavedFoods = Array.isArray(d.savedFoods)
     ? d.savedFoods.map(normalizeSavedFood).filter(Boolean)
     : [];
@@ -387,6 +415,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     profile: nextProfile,
     dayType: nextDayType,
     metaPhase: nextMetaPhase,
+    phaseStartedAt: nextPhaseStartedAt,
     rotationIdx: Math.floor(Number(d.rotationIdx || 0)),
     meals: cleanMeals,
     measures: cleanMeasures,

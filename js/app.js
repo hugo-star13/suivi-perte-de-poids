@@ -22,6 +22,7 @@ import {
   getMeasureLeanKg,
   getProfileLeanKg,
   getProfileMusclePct,
+  evaluatePhaseTimeline,
   computeTargets
 } from "./calculator.js";
 import {
@@ -50,11 +51,13 @@ import {
   SYNC_STORAGE_KEYS,
   getAllWipeKeys,
   safeStorageGet,
+  safeStorageGetJson,
   safeStorageSet,
   safeStorageRemove,
   loadInitialProfile,
   loadInitialDayType,
   loadInitialMetaPhase,
+  loadInitialPhaseStartedAt,
   loadInitialRotationIdx,
   loadInitialMeals,
   loadInitialMeasures,
@@ -85,6 +88,7 @@ import { createDemoSnapshot } from "./demo.js";
 let profile = loadInitialProfile();
 let dayType = loadInitialDayType();
 let metaPhase = loadInitialMetaPhase();
+let phaseStartedAt = loadInitialPhaseStartedAt();
 let rotationIdx = loadInitialRotationIdx();
 let meals = loadInitialMeals();
 let measures = loadInitialMeasures();
@@ -111,6 +115,7 @@ function getStateSnapshot() {
     profile,
     dayType,
     metaPhase,
+    phaseStartedAt,
     rotationIdx,
     meals,
     measures,
@@ -387,6 +392,7 @@ function loadDemoData() {
   profile = snap.profile;
   dayType = snap.dayType;
   metaPhase = snap.metaPhase;
+  phaseStartedAt = snap.phaseStartedAt || "";
   rotationIdx = snap.rotationIdx;
   meals = snap.meals;
   measures = snap.measures;
@@ -395,6 +401,7 @@ function loadDemoData() {
   lastBackupIso = "";
   isDemoMode = true;
   backupReminderSnoozed = false;
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(false);
   syncPhasePills();
@@ -421,6 +428,7 @@ function clearDemoData(confirmNeeded = true) {
   profile = { ...DEFAULT_PROFILE };
   dayType = "avg";
   metaPhase = "s1_s3";
+  phaseStartedAt = "";
   rotationIdx = 0;
   meals = [];
   measures = [];
@@ -429,6 +437,7 @@ function clearDemoData(confirmNeeded = true) {
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   syncPhasePills();
   fillProfileForm(profile);
@@ -447,7 +456,84 @@ function clearDemoData(confirmNeeded = true) {
 // ---------------------------------------------------------------------------
 // Dashboard & Banners
 // ---------------------------------------------------------------------------
+function isPhaseSuggestionSnoozed(curPhase, nextPhase) {
+  const saved = safeStorageGetJson(STORAGE_KEYS.phaseSuggestDismissed, null);
+  if (!saved || typeof saved !== "object") return false;
+  if (saved.phase !== curPhase || saved.nextPhase !== (nextPhase || "")) return false;
+  const until = Date.parse(saved.untilIso || "");
+  return !Number.isNaN(until) && until > Date.now();
+}
+
+function snoozePhaseSuggestion(curPhase, nextPhase) {
+  safeStorageSet(STORAGE_KEYS.phaseSuggestDismissed, JSON.stringify({
+    phase: curPhase,
+    nextPhase: nextPhase || "",
+    untilIso: new Date(Date.now() + 7 * 86400000).toISOString()
+  }));
+}
+
+function renderPhaseTimelineAndSuggestion() {
+  const dashBanner = document.getElementById("phaseSuggestionBanner");
+  const dashTxt = document.getElementById("phaseSuggestionTxt");
+  const dashApplyBtn = document.getElementById("applyPhaseSuggestionBtn");
+  const dashDismissBtn = document.getElementById("dismissPhaseSuggestionBtn");
+  const metaTxt = document.getElementById("phaseTimelineTxt");
+  const metaBox = document.getElementById("metaPhaseSuggestionBox");
+  const metaBoxTxt = document.getElementById("metaPhaseSuggestionTxt");
+  const metaApplyBtn = document.getElementById("metaApplyPhaseBtn");
+  const startInput = document.getElementById("phaseStartDateInput");
+
+  const info = evaluatePhaseTimeline({
+    profile,
+    metaPhase,
+    phaseStartedAt,
+    measures,
+    todayYmd: getTodayYmd()
+  });
+
+  if (startInput && document.activeElement !== startInput) {
+    startInput.value = phaseStartedAt || (info ? info.phaseStart : "");
+  }
+
+  if (!info) {
+    if (metaTxt) metaTxt.textContent = "Configurez votre profil pour activer le suivi temporel des phases.";
+    if (dashBanner) dashBanner.classList.add("hidden");
+    if (metaBox) metaBox.classList.add("hidden");
+    return;
+  }
+
+  if (metaTxt) {
+    metaTxt.textContent = info.suggestion
+      ? `Semaine ${info.weekInPlan} (${info.daysInPlan} j au total) · Phase active depuis ${info.daysInPhase} j — étape atteinte.`
+      : `Semaine ${info.weekInPlan} (${info.daysInPlan} j au total) · Phase active depuis ${info.daysInPhase} j · Prochain point d'étape : ${info.nextMilestoneLabel} dans ${info.daysUntilNext} j.`;
+  }
+
+  if (info.suggestion) {
+    const s = info.suggestion;
+    const msgHtml = `<strong>${escapeHtml(s.title)} :</strong> ${escapeHtml(s.reason)}`;
+    if (metaBox && metaBoxTxt && metaApplyBtn) {
+      metaBoxTxt.innerHTML = msgHtml;
+      metaApplyBtn.textContent = s.ctaLabel;
+      metaApplyBtn.dataset.nextPhase = s.nextPhase || "";
+      metaApplyBtn.classList.toggle("hidden", !s.nextPhase);
+      metaBox.classList.remove("hidden");
+    }
+    if (dashBanner && dashTxt && dashApplyBtn && dashDismissBtn) {
+      const snoozed = isPhaseSuggestionSnoozed(metaPhase, s.nextPhase);
+      dashTxt.innerHTML = msgHtml;
+      dashApplyBtn.textContent = s.ctaLabel;
+      dashApplyBtn.dataset.nextPhase = s.nextPhase || "";
+      dashDismissBtn.dataset.nextPhase = s.nextPhase || "";
+      dashBanner.classList.toggle("hidden", snoozed);
+    }
+  } else {
+    if (dashBanner) dashBanner.classList.add("hidden");
+    if (metaBox) metaBox.classList.add("hidden");
+  }
+}
+
 function renderBanners(calc) {
+  renderPhaseTimelineAndSuggestion();
   const hasAnyData = profile.configured || meals.length > 0 || measures.length > 0;
   document.getElementById("setupBanner").classList.toggle("hidden", profile.configured && calc !== null);
   document.getElementById("demoModeBanner").classList.toggle("hidden", !isDemoMode);
@@ -570,6 +656,7 @@ function fillProfileForm(prof) {
   document.getElementById("pHeight").value = prof.heightCm === null ? "" : prof.heightCm;
   document.getElementById("pWeight").value = prof.weightKg === null ? "" : prof.weightKg;
   document.getElementById("pTargetWeight").value = prof.targetWeightKg === null ? "" : prof.targetWeightKg;
+  document.getElementById("pStartDate").value = prof.startDate || "";
   document.getElementById("pBodyFat").value = prof.bodyFatPct === null ? "" : prof.bodyFatPct;
   document.getElementById("pMuscle").value = (prof.musclePct === null || prof.musclePct === undefined) ? "" : prof.musclePct;
   document.getElementById("pLeanMass").value = prof.leanMassKg === null ? "" : prof.leanMassKg;
@@ -597,6 +684,7 @@ function readProfileForm(markConfigured) {
     heightCm: optVal("pHeight"),
     weightKg: optVal("pWeight"),
     targetWeightKg: optVal("pTargetWeight"),
+    startDate: optVal("pStartDate"),
     bodyFatPct: optVal("pBodyFat"),
     musclePct: optVal("pMuscle"),
     leanMassKg: optVal("pLeanMass"),
@@ -691,7 +779,7 @@ function updateLiveCalculatorPreview(isUserInput = false) {
   }
 }
 
-["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pBodyFat", "pMuscle", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff", "pProtPerKg", "pFatPerKg"]
+["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pStartDate", "pBodyFat", "pMuscle", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff", "pProtPerKg", "pFatPerKg"]
   .forEach(id => {
     const el = document.getElementById(id);
     el.addEventListener("input", () => updateLiveCalculatorPreview(true));
@@ -728,7 +816,16 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       savedFoods = [];
       lastBackupIso = "";
       isDemoMode = false;
+      phaseStartedAt = "";
+      safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
       clearedDemo = true;
+    }
+    if (!nextProfile.startDate) {
+      nextProfile.startDate = getTodayYmd();
+      document.getElementById("pStartDate").value = nextProfile.startDate;
+    }
+    if (!phaseStartedAt || clearedDemo) {
+      phaseStartedAt = nextProfile.startDate;
     }
     userInteractedOnStartup = true;
     profileFormDirty = false;
@@ -772,6 +869,8 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     clearedDemo = true;
   }
   profileFormDirty = false;
+  phaseStartedAt = "";
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
   fillProfileForm(profile);
   persistState();
@@ -896,6 +995,10 @@ function syncPhasePills() {
 
 function setMetaPhase(phaseId) {
   if (!META_PHASES[phaseId]) return;
+  if (phaseId !== metaPhase) {
+    phaseStartedAt = getTodayYmd();
+    safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
+  }
   metaPhase = phaseId;
   persistState();
   syncPhasePills();
@@ -906,6 +1009,34 @@ function setMetaPhase(phaseId) {
   renderMeals();
   toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
 }
+
+document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", (e) => {
+  const next = e.currentTarget.dataset.nextPhase || "";
+  if (next) setMetaPhase(next);
+  else {
+    switchTab("meta");
+    const defEl = document.getElementById("pDeficitTrain");
+    if (defEl) defEl.focus();
+  }
+});
+document.getElementById("metaApplyPhaseBtn").addEventListener("click", (e) => {
+  const next = e.currentTarget.dataset.nextPhase || "";
+  if (next) setMetaPhase(next);
+});
+document.getElementById("dismissPhaseSuggestionBtn").addEventListener("click", (e) => {
+  snoozePhaseSuggestion(metaPhase, e.currentTarget.dataset.nextPhase || "");
+  document.getElementById("phaseSuggestionBanner").classList.add("hidden");
+  toast("Suggestion reportée de 7 jours");
+});
+document.getElementById("phaseStartDateInput").addEventListener("change", (e) => {
+  const val = e.target.value;
+  if (!isValidCalendarDate(val)) return;
+  phaseStartedAt = val;
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
+  persistState();
+  renderPhaseTimelineAndSuggestion();
+  toast("Date de début de phase mise à jour");
+});
 
 ["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
   const el = document.getElementById(cid);
@@ -1952,6 +2083,7 @@ function applyBackupObject(obj) {
   profile = valid.profile;
   dayType = valid.dayType;
   metaPhase = valid.metaPhase;
+  phaseStartedAt = valid.phaseStartedAt || "";
   rotationIdx = valid.rotationIdx;
   meals = valid.meals;
   measures = valid.measures;
@@ -1962,6 +2094,7 @@ function applyBackupObject(obj) {
   userInteractedOnStartup = true;
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(true);
   syncPhasePills();
@@ -2136,6 +2269,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   profile = { ...DEFAULT_PROFILE };
   dayType = "avg";
   metaPhase = "s1_s3";
+  phaseStartedAt = "";
   rotationIdx = 0;
   meals = [];
   measures = [];
@@ -2144,6 +2278,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   const gistTokenEl = document.getElementById("gistToken");
   const gistIdEl = document.getElementById("gistId");
   const gistPassEl = document.getElementById("gistPassphrase");
@@ -2175,6 +2310,7 @@ function reloadFromStorage(fromStorageEvent = false) {
   profile = loadInitialProfile();
   dayType = loadInitialDayType();
   metaPhase = loadInitialMetaPhase();
+  phaseStartedAt = loadInitialPhaseStartedAt();
   rotationIdx = loadInitialRotationIdx();
   meals = loadInitialMeals();
   measures = loadInitialMeasures();

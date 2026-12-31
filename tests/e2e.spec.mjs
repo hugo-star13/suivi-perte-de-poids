@@ -62,6 +62,10 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.waitForSelector("#welcomeModal:not(.hidden)");
   await page.click("#welcomeDemoBtn");
   await page.waitForSelector("#demoModeBanner:not(.hidden)");
+  await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
+  assert.match(await page.textContent("#applyPhaseSuggestionBtn"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion`);
+  await page.click("#dismissPhaseSuggestionBtn");
+  await page.waitForSelector("#phaseSuggestionBanner.hidden");
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
   const themeToggleId = viewport.width >= 900 ? "#themeToggleDesk" : "#themeToggleMob";

@@ -7,6 +7,7 @@ import {
   validateMealEntry,
   validateMeasureEntry,
   getProfileMusclePct,
+  evaluatePhaseTimeline,
   computeTargets
 } from "../js/calculator.js";
 import {
@@ -252,6 +253,123 @@ test("validateProfile accepts optional musclePct and enforces bounds", () => {
   assert.equal(getProfileMusclePct(withoutMuscle), null);
 
   assert.throws(() => validateProfile({ ...base, musclePct: 120 }, true), /Masse musculaire/);
+});
+
+test("evaluatePhaseTimeline suggests transitions across time windows and weight trends", () => {
+  const prof = {
+    configured: true,
+    sex: "male",
+    age: 32,
+    heightCm: 180,
+    weightKg: 86,
+    targetWeightKg: 80,
+    activity: 1.55,
+    trainDays: 3,
+    deficitTrain: 375,
+    deficitOff: 625,
+    protPerKg: 2.0,
+    fatPerKg: 0.8,
+    startDate: "2026-12-01"
+  };
+
+  // Day 10 in s1_s3 -> no suggestion yet, 11 days remaining
+  const d10 = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "s1_s3",
+    phaseStartedAt: "2026-12-01",
+    measures: [{ date: "2026-12-01", weight: 86 }, { date: "2026-12-11", weight: 85.2 }],
+    todayYmd: "2026-12-11"
+  });
+  assert.equal(d10.suggestion, null);
+  assert.equal(d10.daysUntilNext, 11);
+
+  // Day 21 in s1_s3 with flat weight -> recommends plateau1
+  const d21Flat = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "s1_s3",
+    phaseStartedAt: "2026-12-01",
+    measures: [{ date: "2026-12-08", weight: 84.5 }, { date: "2026-12-22", weight: 84.4 }],
+    todayYmd: "2026-12-22"
+  });
+  assert.equal(d21Flat.suggestion.nextPhase, "plateau1");
+  assert.equal(d21Flat.suggestion.urgency, "recommended");
+
+  // Day 21 in s1_s3 with active loss -> info suggestion for plateau1
+  const d21Loss = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "s1_s3",
+    phaseStartedAt: "2026-12-01",
+    measures: [{ date: "2026-12-08", weight: 85.0 }, { date: "2026-12-22", weight: 83.8 }],
+    todayYmd: "2026-12-22"
+  });
+  assert.equal(d21Loss.suggestion.nextPhase, "plateau1");
+  assert.equal(d21Loss.suggestion.urgency, "info");
+
+  // Day 21 in plateau1 (total < 56 d) -> suggests plateau2
+  const p1ToP2 = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "plateau1",
+    phaseStartedAt: "2026-12-10",
+    measures: [{ date: "2026-12-15", weight: 83.0 }, { date: "2026-12-31", weight: 82.9 }],
+    todayYmd: "2026-12-31"
+  });
+  assert.equal(p1ToP2.suggestion.nextPhase, "plateau2");
+
+  // Day 56 total in plateau1 -> suggests diet_break
+  const s8Break = evaluatePhaseTimeline({
+    profile: { ...prof, startDate: "2026-11-05" },
+    metaPhase: "plateau1",
+    phaseStartedAt: "2026-12-20",
+    measures: [],
+    todayYmd: "2026-12-31"
+  });
+  assert.equal(s8Break.suggestion.nextPhase, "diet_break");
+
+  // Day 14 in diet_break -> recommends resuming plateau1
+  const dbDone = evaluatePhaseTimeline({
+    profile: { ...prof, startDate: "2026-11-05" },
+    metaPhase: "diet_break",
+    phaseStartedAt: "2026-12-17",
+    measures: [],
+    todayYmd: "2026-12-31"
+  });
+  assert.equal(dbDone.suggestion.nextPhase, "plateau1");
+  assert.equal(dbDone.suggestion.urgency, "recommended");
+
+  // Target weight reached in plateau1 -> recommends reverse
+  const goalHit = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "plateau1",
+    phaseStartedAt: "2026-12-20",
+    measures: [{ date: "2026-12-31", weight: 80.1 }],
+    todayYmd: "2026-12-31"
+  });
+  assert.equal(goalHit.suggestion.nextPhase, "reverse");
+  assert.equal(goalHit.suggestion.urgency, "recommended");
+
+  // Day 7 in reverse -> weekly step reminder
+  const revStep = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "reverse",
+    phaseStartedAt: "2026-12-24",
+    measures: [{ date: "2026-12-31", weight: 80.0 }],
+    todayYmd: "2026-12-31"
+  });
+  assert.equal(revStep.suggestion.nextPhase, null);
+});
+
+test("validateBackupObject accepts optional phaseStartedAt and profile.startDate", () => {
+  const snap = createDemoSnapshot("2026-12-31");
+  const backup = buildBackupObject(snap);
+  const withDates = validateBackupObject(backup);
+  assert.equal(withDates.phaseStartedAt, snap.phaseStartedAt);
+  assert.equal(withDates.profile.startDate, snap.profile.startDate);
+
+  delete backup.data.phaseStartedAt;
+  delete backup.data.profile.startDate;
+  const legacy = validateBackupObject(backup);
+  assert.equal(legacy.phaseStartedAt, "");
+  assert.equal(legacy.profile.startDate, null);
 });
 
 test("validateProfile infers configured=true for legacy complete bio profiles", () => {

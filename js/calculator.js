@@ -1,4 +1,4 @@
-import { round5, round25, formatInt, getTodayYmd, isValidCalendarDate, parseOptionalBound } from "./utils.js";
+import { round5, round25, formatInt, formatDec, getTodayYmd, addDaysYmd, diffDaysYmd, isValidCalendarDate, parseOptionalBound } from "./utils.js";
 
 export const DEFAULT_PROFILE = {
   configured: false,
@@ -17,7 +17,8 @@ export const DEFAULT_PROFILE = {
   deficitTrain: 375,
   deficitOff: 625,
   protPerKg: 2.0,
-  fatPerKg: 0.8
+  fatPerKg: 0.8,
+  startDate: null
 };
 
 export const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
@@ -149,6 +150,13 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   const fatPerKg = Number(raw.fatPerKg);
   if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) throw new Error("Lipides hors bornes (0,5–1,5 g/kg).");
 
+  let startDate = null;
+  if (raw.startDate !== undefined && raw.startDate !== null && String(raw.startDate).trim() !== "") {
+    const cleanStart = String(raw.startDate).trim();
+    if (!isValidCalendarDate(cleanStart)) throw new Error("Date de début du plan invalide.");
+    startDate = cleanStart;
+  }
+
   const hasCompleteBio = ageRaw !== null && heightRaw !== null && weightKg !== null && targetWeightKg !== null;
 
   return {
@@ -168,7 +176,8 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     deficitTrain: Math.round(deficitTrain),
     deficitOff: Math.round(deficitOff),
     protPerKg,
-    fatPerKg
+    fatPerKg,
+    startDate
   };
 }
 
@@ -253,6 +262,157 @@ export function getProfileLeanKg(prof) {
 export function getProfileMusclePct(prof) {
   if (!prof || typeof prof.musclePct !== "number" || !Number.isFinite(prof.musclePct)) return null;
   return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
+}
+
+export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], todayYmd = getTodayYmd() }) {
+  if (!profile || !profile.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
+    return null;
+  }
+  const chrono = Array.isArray(measures)
+    ? [...measures].filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    : [];
+
+  const validProfileStart = (typeof profile.startDate === "string" && isValidCalendarDate(profile.startDate)) ? profile.startDate : "";
+  const validPhaseStart = (typeof phaseStartedAt === "string" && isValidCalendarDate(phaseStartedAt)) ? phaseStartedAt : "";
+  const planStart = validProfileStart || validPhaseStart || (chrono.length ? chrono[0].date : "");
+  if (!planStart) return null;
+  const phaseStart = validPhaseStart || planStart;
+
+  const daysInPlan = Math.max(0, diffDaysYmd(planStart, todayYmd));
+  const weekInPlan = Math.floor(daysInPlan / 7) + 1;
+  const daysInPhase = Math.max(0, diffDaysYmd(phaseStart, todayYmd));
+
+  const latest = chrono.length ? chrono[chrono.length - 1] : null;
+  const windowStart = addDaysYmd(todayYmd, -14);
+  const inWindow = chrono.filter(m => m.date >= windowStart && m.date <= todayYmd);
+  const refMeasure = inWindow.length >= 2 ? inWindow[0] : (chrono.length >= 2 ? chrono[0] : null);
+
+  let trendKg = null;
+  let trendSpanDays = 0;
+  if (latest && refMeasure) {
+    const span = diffDaysYmd(refMeasure.date, latest.date);
+    if (span >= 7) {
+      trendKg = Number((latest.weight - refMeasure.weight).toFixed(1));
+      trendSpanDays = span;
+    }
+  }
+  const isPlateau = trendSpanDays >= 10 && trendKg !== null && trendKg > -0.25;
+  const targetReached = Boolean(latest && latest.weight <= profile.targetWeightKg + 0.2);
+  const midWeight = (profile.weightKg + profile.targetWeightKg) / 2;
+  const nearMidway = Boolean(latest && latest.weight <= midWeight + 0.5);
+  const trendTxt = trendKg !== null
+    ? `${trendKg > 0 ? "+" : ""}${formatDec(trendKg, 1)} kg sur ${trendSpanDays} j`
+    : "";
+
+  let nextMilestoneDays = 21;
+  let nextMilestoneLabel = "Plateau 1";
+  if (metaPhase === "s1_s3") {
+    nextMilestoneDays = 21;
+    nextMilestoneLabel = "Plateau 1";
+  } else if (metaPhase === "plateau1") {
+    if (daysInPlan + Math.max(0, 21 - daysInPhase) >= 56) {
+      nextMilestoneDays = Math.max(daysInPhase, daysInPhase + Math.max(0, 56 - daysInPlan));
+      nextMilestoneLabel = "Diet Break";
+    } else {
+      nextMilestoneDays = 21;
+      nextMilestoneLabel = "Plateau 2";
+    }
+  } else if (metaPhase === "plateau2") {
+    nextMilestoneDays = 21;
+    nextMilestoneLabel = "Diet Break";
+  } else if (metaPhase === "diet_break") {
+    nextMilestoneDays = 14;
+    nextMilestoneLabel = "Reprise déficit (Plateau 1)";
+  } else if (metaPhase === "reverse") {
+    nextMilestoneDays = 7;
+    nextMilestoneLabel = "Palier Reverse (+150–200 kcal)";
+  }
+
+  let suggestion = null;
+  if (targetReached && metaPhase !== "reverse") {
+    suggestion = {
+      nextPhase: "reverse",
+      title: "Objectif de poids atteint",
+      reason: `Votre dernière pesée (${formatDec(latest.weight, 1)} kg) atteint votre cible (${formatDec(profile.targetWeightKg, 1)} kg). Passez en Reverse Exit pour stabiliser progressivement.`,
+      ctaLabel: "Passer en Reverse Exit",
+      urgency: "recommended"
+    };
+  } else if (metaPhase === "s1_s3" && daysInPhase >= 21) {
+    const weeks = Math.floor(daysInPhase / 7);
+    const detail = trendTxt
+      ? (isPlateau ? ` Tendance récente quasi stable (${trendTxt}) : plateau confirmé.` : ` Tendance récente : ${trendTxt} — si la perte continue, vous pouvez aussi rester en Base 7 j de plus.`)
+      : " Vérifiez la moyenne glissante sur 14 j avant d'ajuster.";
+    suggestion = {
+      nextPhase: "plateau1",
+      title: `Cap des ${weeks} sem. en phase Base`,
+      reason: `Phase S1–S3 active depuis ${daysInPhase} j (${weeks} sem.).${detail}`,
+      ctaLabel: "Passer en Plateau 1",
+      urgency: isPlateau ? "recommended" : "info"
+    };
+  } else if (metaPhase === "plateau1") {
+    if (daysInPlan >= 56) {
+      suggestion = {
+        nextPhase: "diet_break",
+        title: `Semaine ${weekInPlan} atteinte (fenêtre Diet Break)`,
+        reason: `Vous êtes à ${daysInPlan} j de déficit cumulé. Un Diet Break de 7–14 j à maintenance aide à recharger le NEAT et les performances.`,
+        ctaLabel: "Passer en Diet Break",
+        urgency: "info"
+      };
+    } else if (daysInPhase >= 21) {
+      const weeks = Math.floor(daysInPhase / 7);
+      const midTxt = nearMidway ? ` Mi-parcours atteint (~${formatDec(midWeight, 1)} kg).` : "";
+      const trTxt = trendTxt ? ` Tendance : ${trendTxt}.` : "";
+      suggestion = {
+        nextPhase: "plateau2",
+        title: `Cap des ${weeks} sem. en Plateau 1`,
+        reason: `Phase Plateau 1 active depuis ${daysInPhase} j (${weeks} sem.).${midTxt}${trTxt} Vous pouvez passer au palier Plateau 2 (plancher).`,
+        ctaLabel: "Passer en Plateau 2",
+        urgency: isPlateau ? "recommended" : "info"
+      };
+    }
+  } else if (metaPhase === "plateau2" && (daysInPhase >= 21 || daysInPlan >= 56)) {
+    suggestion = {
+      nextPhase: "diet_break",
+      title: "Pause métabolique recommandée",
+      reason: `Phase plancher depuis ${daysInPhase} j (${daysInPlan} j au total). Envisagez 7–14 j de Diet Break à maintenance pour limiter la fatigue.`,
+      ctaLabel: "Passer en Diet Break",
+      urgency: "recommended"
+    };
+  } else if (metaPhase === "diet_break" && daysInPhase >= 10) {
+    suggestion = {
+      nextPhase: "plateau1",
+      title: `Diet Break de ${daysInPhase} j`,
+      reason: daysInPhase >= 14
+        ? `Vous avez atteint 14 j de maintenance. Vous pouvez reprendre la sèche en Plateau 1.`
+        : `Déjà ${daysInPhase} j de Diet Break (fenêtre conseillée : 7–14 j). Préparez la reprise en Plateau 1.`,
+      ctaLabel: "Reprendre en Plateau 1",
+      urgency: daysInPhase >= 14 ? "recommended" : "info"
+    };
+  } else if (metaPhase === "reverse" && daysInPhase >= 7) {
+    suggestion = {
+      nextPhase: null,
+      title: "Palier hebdomadaire Reverse Exit",
+      reason: `${daysInPhase} j écoulés depuis le début de la phase Reverse. Réduisez votre déficit de 150–200 kcal (ajoutés en glucides) cette semaine.`,
+      ctaLabel: "Ouvrir le Calculateur",
+      urgency: "info"
+    };
+  }
+
+  return {
+    planStart,
+    phaseStart,
+    daysInPlan,
+    weekInPlan,
+    daysInPhase,
+    nextMilestoneDays,
+    nextMilestoneLabel,
+    daysUntilNext: Math.max(0, nextMilestoneDays - daysInPhase),
+    trendKg,
+    trendSpanDays,
+    isPlateau,
+    suggestion
+  };
 }
 
 export function getChartMetricValue(m, metric) {

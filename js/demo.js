@@ -23,7 +23,8 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
     deficitTrain: 375,
     deficitOff: 625,
     protPerKg: 2.0,
-    fatPerKg: 0.8
+    fatPerKg: 0.8,
+    startDate: addDaysYmd(todayYmd, -21)
   };
 
   // 21 days of realistic progressive measurements (water noise + downward fat trend)
@@ -201,6 +202,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
     profile,
     dayType: "avg",
     metaPhase: "s1_s3",
+    phaseStartedAt: addDaysYmd(todayYmd, -21),
     rotationIdx: 0,
     meals,
     measures,
