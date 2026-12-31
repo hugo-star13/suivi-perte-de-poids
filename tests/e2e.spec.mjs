@@ -59,7 +59,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   // 2. Welcome modal visible on empty storage -> Escape closes it, reopen via reload & load demo
   await page.waitForSelector("#welcomeModal:not(.hidden)");
   await page.keyboard.press("Escape");
-  await page.waitForSelector("#welcomeModal.hidden");
+  await page.waitForSelector("#welcomeModal.hidden", { state: "attached" });
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector("#welcomeModal:not(.hidden)");
   await page.click("#welcomeDemoBtn");
@@ -71,7 +71,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
     `[${label}] expected Plateau 1 suggestion`,
   );
   await page.click("#dismissPhaseSuggestionBtn");
-  await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  await page.waitForSelector("#phaseSuggestionBanner.hidden", { state: "attached" });
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
   const themeToggleId = viewport.width >= 900 ? "#themeToggleDesk" : "#themeToggleMob";
@@ -210,7 +210,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   });
   page.once("dialog", (d) => d.accept());
   await page.click("#wipeDataBtn");
-  await page.waitForSelector("#setupBanner:not(.hidden)");
+  await page.waitForSelector("#setupBanner:not(.hidden)", { state: "attached" });
   await page.fill("#pasteBackupBox", backupJson);
   await page.click("#restorePasteBtn");
   const status = await page.textContent("#backupStatus");

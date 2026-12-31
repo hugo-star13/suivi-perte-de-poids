@@ -547,6 +547,8 @@ export function computeTargets(prof, phaseId = "s1_s3") {
     deficitTrain: trainDeficitEff,
     deficitOff: offDeficitEff,
     kcalAvg,
+    kcalTrain,
+    kcalOff,
     baseKcalAvg,
     calcKcal,
     phase,
