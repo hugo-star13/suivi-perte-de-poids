@@ -21,7 +21,20 @@ export const DEFAULT_PROFILE = {
   startDate: null
 };
 
-export const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
+const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
+
+export const MEAL_SLOTS = {
+  petit_dej: { id: "petit_dej", label: "Petit-déjeuner" },
+  dejeuner: { id: "dejeuner", label: "Déjeuner" },
+  diner: { id: "diner", label: "Dîner" },
+  collation: { id: "collation", label: "Collation" }
+};
+
+export const MEAL_SLOT_ORDER = ["petit_dej", "dejeuner", "diner", "collation"];
+
+export function normalizeMealSlot(slot) {
+  return (typeof slot === "string" && Object.prototype.hasOwnProperty.call(MEAL_SLOTS, slot)) ? slot : "";
+}
 
 export const META_PHASES = {
   s1_s3: {
@@ -82,41 +95,49 @@ export function getActivePhase(phaseId) {
   return META_PHASES[phaseId] || META_PHASES.s1_s3;
 }
 
+function profileValidationError(message, fieldId = null) {
+  const err = new Error(message);
+  if (fieldId) err.fieldId = fieldId;
+  return err;
+}
+
 export function validateProfile(raw, requireConfiguredFlag = false) {
-  if (!raw || typeof raw !== "object") throw new Error("Profil invalide.");
+  if (!raw || typeof raw !== "object") throw profileValidationError("Profil invalide.");
   const sex = raw.sex === "female" ? "female" : raw.sex === "male" ? "male" : null;
-  if (!sex) throw new Error("Sexe invalide.");
+  if (!sex) throw profileValidationError("Sexe invalide.", "pSex");
   const mustHaveBio = Boolean(requireConfiguredFlag || raw.configured);
 
-  const ageRaw = parseOptionalBound(raw.age, 14, 100, "Âge (ans)");
-  const heightRaw = parseOptionalBound(raw.heightCm, 120, 240, "Taille (cm)");
-  const weightKg = parseOptionalBound(raw.weightKg, 30, 300, "Poids (kg)");
-  const targetWeightKg = parseOptionalBound(raw.targetWeightKg, 30, 300, "Poids cible (kg)");
+  const ageRaw = parseOptionalBound(raw.age, 14, 100, "Âge (ans)", "pAge");
+  const heightRaw = parseOptionalBound(raw.heightCm, 120, 240, "Taille (cm)", "pHeight");
+  const weightKg = parseOptionalBound(raw.weightKg, 30, 300, "Poids (kg)", "pWeight");
+  const targetWeightKg = parseOptionalBound(raw.targetWeightKg, 30, 300, "Poids cible (kg)", "pTargetWeight");
 
   if (mustHaveBio) {
-    if (ageRaw === null) throw new Error("Âge requis (14–100 ans).");
-    if (heightRaw === null) throw new Error("Taille requise (120–240 cm).");
-    if (weightKg === null) throw new Error("Poids actuel requis (30–300 kg).");
-    if (targetWeightKg === null) throw new Error("Poids cible requis (30–300 kg).");
+    if (ageRaw === null) throw profileValidationError("Âge requis (14–100 ans).", "pAge");
+    if (heightRaw === null) throw profileValidationError("Taille requise (120–240 cm).", "pHeight");
+    if (weightKg === null) throw profileValidationError("Poids actuel requis (30–300 kg).", "pWeight");
+    if (targetWeightKg === null) throw profileValidationError("Poids cible requis (30–300 kg).", "pTargetWeight");
   }
 
-  const bodyFatPct = parseOptionalBound(raw.bodyFatPct, 3, 65, "Masse grasse (%)");
-  const musclePct = parseOptionalBound(raw.musclePct, 5, 95, "Masse musculaire (%)");
+  const bodyFatPct = parseOptionalBound(raw.bodyFatPct, 3, 65, "Masse grasse (%)", "pBodyFat");
+  const musclePct = parseOptionalBound(raw.musclePct, 5, 95, "Masse musculaire (%)", "pMuscle");
 
-  const leanMassKg = parseOptionalBound(raw.leanMassKg, 20, 200, "Masse maigre (kg)");
+  const leanMassKg = parseOptionalBound(raw.leanMassKg, 20, 200, "Masse maigre (kg)", "pLeanMass");
   if (leanMassKg !== null && weightKg !== null && leanMassKg >= weightKg) {
-    throw new Error("Masse maigre hors bornes (20–200 kg, inférieure au poids).");
+    throw profileValidationError("Masse maigre hors bornes (20–200 kg, inférieure au poids).", "pLeanMass");
   }
 
   const activity = Number(raw.activity);
-  if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) throw new Error("Niveau d'activité invalide.");
+  if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) {
+    throw profileValidationError("Niveau d'activité invalide.", "pActivity");
+  }
 
-  const tdeeRaw = parseOptionalBound(raw.tdeeOverride, 1000, 7000, "TDEE manuel (kcal)");
+  const tdeeRaw = parseOptionalBound(raw.tdeeOverride, 1000, 7000, "TDEE manuel (kcal)", "pTdeeOverride");
   const tdeeOverride = tdeeRaw === null ? null : Math.round(tdeeRaw);
 
   const trainDays = Number(raw.trainDays);
   if (!Number.isFinite(trainDays) || trainDays < 0 || trainDays > 7 || !Number.isInteger(trainDays)) {
-    throw new Error("Séances/semaine invalides (0–7).");
+    throw profileValidationError("Séances/semaine invalides (0–7).", "pTrainDays");
   }
 
   let legacyTrain = DEFAULT_PROFILE.deficitTrain;
@@ -125,10 +146,10 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     const baseDef = Number(raw.deficit);
     const delta = Number(raw.cycleDelta || 0);
     if (!Number.isFinite(baseDef) || baseDef < 0 || baseDef > 1200) {
-      throw new Error("Déficit hors bornes (0–1200 kcal).");
+      throw profileValidationError("Déficit hors bornes (0–1200 kcal).", "pDeficitTrain");
     }
     if (!Number.isFinite(delta) || delta < 0 || delta > 300) {
-      throw new Error("Modulation hors bornes (0–300 kcal).");
+      throw profileValidationError("Modulation hors bornes (0–300 kcal).", "pDeficitOff");
     }
     legacyTrain = Math.max(0, Math.min(1200, Math.round(baseDef - delta)));
     legacyOff = Math.max(0, Math.min(1200, Math.round(baseDef + delta)));
@@ -139,21 +160,25 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   const deficitTrain = hasDefTrain ? Number(raw.deficitTrain) : legacyTrain;
   const deficitOff = hasDefOff ? Number(raw.deficitOff) : legacyOff;
   if (!Number.isFinite(deficitTrain) || deficitTrain < 0 || deficitTrain > 1200) {
-    throw new Error("Déficit Jour Training hors bornes (0–1200 kcal).");
+    throw profileValidationError("Déficit Jour Training hors bornes (0–1200 kcal).", "pDeficitTrain");
   }
   if (!Number.isFinite(deficitOff) || deficitOff < 0 || deficitOff > 1200) {
-    throw new Error("Déficit Jour Off hors bornes (0–1200 kcal).");
+    throw profileValidationError("Déficit Jour Off hors bornes (0–1200 kcal).", "pDeficitOff");
   }
 
   const protPerKg = Number(raw.protPerKg);
-  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8) throw new Error("Protéines hors bornes (1,2–2,8 g/kg).");
+  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8) {
+    throw profileValidationError("Protéines hors bornes (1,2–2,8 g/kg).", "pProtPerKg");
+  }
   const fatPerKg = Number(raw.fatPerKg);
-  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) throw new Error("Lipides hors bornes (0,5–1,5 g/kg).");
+  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) {
+    throw profileValidationError("Lipides hors bornes (0,5–1,5 g/kg).", "pFatPerKg");
+  }
 
   let startDate = null;
   if (raw.startDate !== undefined && raw.startDate !== null && String(raw.startDate).trim() !== "") {
     const cleanStart = String(raw.startDate).trim();
-    if (!isValidCalendarDate(cleanStart)) throw new Error("Date de début du plan invalide.");
+    if (!isValidCalendarDate(cleanStart)) throw profileValidationError("Date de début du plan invalide.", "pStartDate");
     startDate = cleanStart;
   }
 
@@ -181,9 +206,16 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   };
 }
 
+export const MAX_MEAL_NAME_LEN = 200;
+export const MAX_ENTRY_ID_LEN = 120;
+
 export function validateMeasureEntry(m, idx = 0) {
   if (!m || typeof m.date !== "string" || !isValidCalendarDate(m.date)) {
     throw new Error(`Date calendaire invalide sur la mesure #${idx + 1}.`);
+  }
+  const rawId = typeof m.id === "string" ? m.id.trim() : "";
+  if (rawId.length > MAX_ENTRY_ID_LEN) {
+    throw new Error(`Identifiant trop long sur la mesure #${idx + 1} (max ${MAX_ENTRY_ID_LEN} caractères).`);
   }
   const weight = Number(m.weight);
   if (!Number.isFinite(weight) || weight < 30 || weight > 300) {
@@ -204,7 +236,7 @@ export function validateMeasureEntry(m, idx = 0) {
     throw new Error(`Masse maigre invalide sur la mesure #${idx + 1} (doit être inférieure au poids).`);
   }
   return {
-    id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+    id: rawId || `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
     date: m.date,
     weight,
     fat,
@@ -215,8 +247,16 @@ export function validateMeasureEntry(m, idx = 0) {
 }
 
 export function validateMealEntry(m, idx = 0) {
-  if (!m || typeof m.name !== "string" || !m.name.trim()) {
+  const cleanName = (m && typeof m.name === "string") ? m.name.trim() : "";
+  if (!cleanName) {
     throw new Error(`Repas #${idx + 1} sans nom.`);
+  }
+  if (cleanName.length > MAX_MEAL_NAME_LEN) {
+    throw new Error(`Nom trop long sur le repas #${idx + 1} (max ${MAX_MEAL_NAME_LEN} caractères).`);
+  }
+  const rawId = typeof m.id === "string" ? m.id.trim() : "";
+  if (rawId.length > MAX_ENTRY_ID_LEN) {
+    throw new Error(`Identifiant trop long sur le repas #${idx + 1} (max ${MAX_ENTRY_ID_LEN} caractères).`);
   }
   const kcal = Number(m.kcal);
   const p = Number(m.p || 0);
@@ -236,10 +276,80 @@ export function validateMealEntry(m, idx = 0) {
   }
   const dateStr = (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd();
   const source = m.source === "plan" ? "plan" : "extra";
-  const id = (typeof m.id === "string" && m.id.trim())
-    ? m.id.trim()
-    : `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
-  return { id, date: dateStr, name: m.name.trim(), kcal, p, l, g, source };
+  const slot = normalizeMealSlot(m.slot);
+  const id = rawId || `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
+  return { id, date: dateStr, name: cleanName, kcal, p, l, g, source, slot };
+}
+
+function makeUniqueEntryId(prefix, dateStr, idx, existingIds) {
+  const used = existingIds instanceof Set ? existingIds : new Set();
+  let candidate = `${prefix}_${dateStr}_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+  let attempt = 0;
+  while (used.has(candidate)) {
+    attempt += 1;
+    candidate = `${prefix}_${dateStr}_${Date.now().toString(36)}_${idx}_${attempt}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+export function updateMealEntry(meals, id, patch) {
+  if (!Array.isArray(meals)) throw new Error("Liste de repas invalide.");
+  const idx = meals.findIndex(m => m && m.id === id);
+  if (idx === -1) throw new Error("Repas introuvable.");
+  const existing = meals[idx];
+  const rawKcal = (patch && Object.prototype.hasOwnProperty.call(patch, "kcal")) ? patch.kcal : existing.kcal;
+  const kcalVal = (typeof rawKcal === "string" && rawKcal.trim() === "") ? NaN : rawKcal;
+  const candidate = {
+    ...existing,
+    ...(patch || {}),
+    id: existing.id,
+    source: existing.source,
+    kcal: kcalVal
+  };
+  const validated = validateMealEntry(candidate, idx);
+  const next = meals.slice();
+  next[idx] = validated;
+  return next;
+}
+
+export function updateMeasureEntry(measures, id, patch) {
+  if (!Array.isArray(measures)) throw new Error("Liste de mesures invalide.");
+  const idx = measures.findIndex(m => m && m.id === id);
+  if (idx === -1) throw new Error("Mesure introuvable.");
+  const existing = measures[idx];
+  const candidate = {
+    ...existing,
+    ...(patch || {}),
+    id: existing.id
+  };
+  const validated = validateMeasureEntry(candidate, idx);
+  const next = measures.slice();
+  next[idx] = validated;
+  return next;
+}
+
+export function cloneMealEntry(meal, targetYmd, existingIds = new Set(), idx = 0) {
+  if (!isValidCalendarDate(targetYmd)) {
+    throw new Error("Date cible invalide.");
+  }
+  const normalized = validateMealEntry(meal, idx);
+  const freshId = makeUniqueEntryId("ml", targetYmd, idx, existingIds);
+  return {
+    ...normalized,
+    id: freshId,
+    date: targetYmd
+  };
+}
+
+export function cloneMealsForDate(meals, sourceYmd, targetYmd) {
+  if (!Array.isArray(meals)) return [];
+  if (!isValidCalendarDate(sourceYmd) || !isValidCalendarDate(targetYmd)) {
+    throw new Error("Date calendaire invalide.");
+  }
+  const existingIds = new Set(meals.map(m => m && m.id).filter(Boolean));
+  const sourceMeals = meals.filter(m => m && (m.date || "") === sourceYmd);
+  return sourceMeals.map((m, idx) => cloneMealEntry(m, targetYmd, existingIds, idx));
 }
 
 export function getMeasureLeanKg(m) {
@@ -264,14 +374,91 @@ export function getProfileMusclePct(prof) {
   return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
 }
 
-export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], todayYmd = getTodayYmd() }) {
+export function computeWeightTrendSeries(measures, { alpha = 0.1 } = {}) {
+  if (!Array.isArray(measures) || !measures.length) return [];
+  const baseAlpha = Number.isFinite(alpha) && alpha > 0 && alpha <= 1 ? alpha : 0.1;
+  const byDate = new Map();
+  measures.forEach(m => {
+    if (!m || !isValidCalendarDate(m.date) || typeof m.weight !== "number" || !Number.isFinite(m.weight) || m.weight <= 0) {
+      return;
+    }
+    const prev = byDate.get(m.date);
+    if (prev) {
+      prev.sum += m.weight;
+      prev.count += 1;
+    } else {
+      byDate.set(m.date, { date: m.date, sum: m.weight, count: 1 });
+    }
+  });
+  const daily = Array.from(byDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(d => ({
+      date: d.date,
+      rawWeight: d.sum / d.count,
+      count: d.count
+    }));
+  if (!daily.length) return [];
+
+  const result = [];
+  let prevTrend = daily[0].rawWeight;
+  for (let i = 0; i < daily.length; i++) {
+    const curr = daily[i];
+    let trendWeight = curr.rawWeight;
+    if (i > 0) {
+      const dt = Math.max(1, diffDaysYmd(daily[i - 1].date, curr.date));
+      const stepAlpha = 1 - Math.pow(1 - baseAlpha, dt);
+      trendWeight = prevTrend + stepAlpha * (curr.rawWeight - prevTrend);
+    }
+    prevTrend = trendWeight;
+    result.push({
+      date: curr.date,
+      rawWeight: Number(curr.rawWeight.toFixed(4)),
+      trendWeight: Number(trendWeight.toFixed(4)),
+      count: curr.count
+    });
+  }
+  return result;
+}
+
+export function computeWeightTrendSummary(measures, options = {}) {
+  const series = computeWeightTrendSeries(measures, options);
+  if (!series.length) return null;
+  const latest = series[series.length - 1];
+  const windowStart = addDaysYmd(latest.date, -14);
+  const inWindow = series.filter(p => p.date >= windowStart && p.date <= latest.date);
+  const ref = inWindow.length >= 2 ? inWindow[0] : (series.length >= 2 ? series[0] : null);
+
+  let trendDeltaKg = null;
+  let trendSpanDays = 0;
+  let weeklyRateKg = null;
+  if (ref) {
+    const span = diffDaysYmd(ref.date, latest.date);
+    if (span >= 7) {
+      trendDeltaKg = Number((latest.trendWeight - ref.trendWeight).toFixed(2));
+      trendSpanDays = span;
+      weeklyRateKg = Number(((trendDeltaKg / span) * 7).toFixed(2));
+    }
+  }
+  return {
+    latestDate: latest.date,
+    latestRawWeight: latest.rawWeight,
+    latestTrendWeight: latest.trendWeight,
+    trendDeltaKg,
+    trendSpanDays,
+    weeklyRateKg
+  };
+}
+
+export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], measuresSorted = false, todayYmd = getTodayYmd() }) {
   if (!profile || !profile.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
     return null;
   }
-  const chrono = Array.isArray(measures)
-    ? [...measures].filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
+  const filtered = Array.isArray(measures)
+    ? measures.filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
     : [];
+  const chrono = measuresSorted
+    ? filtered
+    : filtered.sort((a, b) => a.date.localeCompare(b.date));
 
   const validProfileStart = (typeof profile.startDate === "string" && isValidCalendarDate(profile.startDate)) ? profile.startDate : "";
   const validPhaseStart = (typeof phaseStartedAt === "string" && isValidCalendarDate(phaseStartedAt)) ? phaseStartedAt : "";
@@ -284,16 +471,22 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
   const daysInPhase = Math.max(0, diffDaysYmd(phaseStart, todayYmd));
 
   const latest = chrono.length ? chrono[chrono.length - 1] : null;
+  const trendSeries = computeWeightTrendSeries(chrono);
   const windowStart = addDaysYmd(todayYmd, -14);
-  const inWindow = chrono.filter(m => m.date >= windowStart && m.date <= todayYmd);
-  const refMeasure = inWindow.length >= 2 ? inWindow[0] : (chrono.length >= 2 ? chrono[0] : null);
+  const inWindow = trendSeries.filter(p => p.date >= windowStart && p.date <= todayYmd);
+  const latestTrend = inWindow.length >= 2
+    ? inWindow[inWindow.length - 1]
+    : (trendSeries.length ? trendSeries[trendSeries.length - 1] : null);
+  const refTrend = inWindow.length >= 2
+    ? inWindow[0]
+    : (trendSeries.length >= 2 ? trendSeries[0] : null);
 
   let trendKg = null;
   let trendSpanDays = 0;
-  if (latest && refMeasure) {
-    const span = diffDaysYmd(refMeasure.date, latest.date);
+  if (latestTrend && refTrend) {
+    const span = diffDaysYmd(refTrend.date, latestTrend.date);
     if (span >= 7) {
-      trendKg = Number((latest.weight - refMeasure.weight).toFixed(1));
+      trendKg = Number((latestTrend.trendWeight - refTrend.trendWeight).toFixed(1));
       trendSpanDays = span;
     }
   }
@@ -342,7 +535,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
     const weeks = Math.floor(daysInPhase / 7);
     const detail = trendTxt
       ? (isPlateau ? ` Tendance récente quasi stable (${trendTxt}) : plateau confirmé.` : ` Tendance récente : ${trendTxt} — si la perte continue, vous pouvez aussi rester en Base 7 j de plus.`)
-      : " Vérifiez la moyenne glissante sur 14 j avant d'ajuster.";
+      : " Vérifiez la tendance lissée sur 14 j avant d'ajuster.";
     suggestion = {
       nextPhase: "plateau1",
       title: `Cap des ${weeks} sem. en phase Base`,
@@ -483,7 +676,7 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   return {
     bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
     deficit: avgDeficit, deficitTrain: trainDeficitEff, deficitOff: offDeficitEff,
-    kcalTrain, kcalOff, kcalAvg, baseKcalAvg, calcKcal, phase,
+    kcalAvg, kcalTrain, kcalOff, baseKcalAvg, calcKcal, phase,
     p, l, g: gAvg, pPct, lPct, gPct,
     trainDays: prof.trainDays, offDays,
     avg, train, off

@@ -1044,12 +1044,12 @@ export const snackRotations = [
 
 export const STARCH_KEYWORDS = ["riz", "pommes de terre", "patate", "quinoa", "pâte", "semoule"];
 
-export const CARB_SCALE_KEYWORDS = [
+const CARB_SCALE_KEYWORDS = [
   "riz", "pommes de terre", "patate douce", "quinoa", "pâtes",
   "semoule", "flocons d'avoine", "haricots rouges", "tortilla", "pain complet", "miel"
 ];
 
-export const FAT_SCALE_KEYWORDS = [
+const FAT_SCALE_KEYWORDS = [
   "huile d'olive", "lait de coco", "graines de sésame", "parmesan", "amandes", "beurre de cacahuète"
 ];
 
