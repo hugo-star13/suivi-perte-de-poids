@@ -65,6 +65,21 @@ const IDB_NAME = "suivi_poids_db";
 const IDB_STORE = "kv";
 const IDB_KEY = "snapshot_v1";
 
+export const MAX_BACKUP_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const MAX_BACKUP_MEALS = 10000;
+export const MAX_BACKUP_MEASURES = 5000;
+export const MAX_BACKUP_CHECKED_STEPS = 500;
+export const MAX_STEP_KEY_LEN = 120;
+export const MAX_BACKUP_SAVED_FOODS = 200;
+
+export function getUtf8ByteLength(text) {
+  const str = String(text || "");
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(str).byteLength;
+  }
+  return str.length;
+}
+
 export function safeStorageGet(key) {
   try {
     if (typeof localStorage === "undefined") return null;
@@ -178,26 +193,32 @@ export function loadDemoModeFlag() {
 }
 
 export function persistAllState(state) {
-  safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(state.profile));
-  safeStorageSet(STORAGE_KEYS.dayType, state.dayType);
-  safeStorageSet(STORAGE_KEYS.metaPhase, state.metaPhase);
+  const failedKeys = [];
+  const trySet = (key, value) => {
+    if (!safeStorageSet(key, value)) {
+      failedKeys.push(key);
+    }
+  };
+  trySet(STORAGE_KEYS.profile, JSON.stringify(state.profile));
+  trySet(STORAGE_KEYS.dayType, state.dayType);
+  trySet(STORAGE_KEYS.metaPhase, state.metaPhase);
   if (state.phaseStartedAt && isValidCalendarDate(state.phaseStartedAt)) {
-    safeStorageSet(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
+    trySet(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
   } else {
     safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
   }
-  safeStorageSet(STORAGE_KEYS.rotation, String(state.rotationIdx));
-  safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(state.meals));
-  safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(state.measures));
-  safeStorageSet(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
-  safeStorageSet(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
+  trySet(STORAGE_KEYS.rotation, String(state.rotationIdx));
+  trySet(STORAGE_KEYS.meals, JSON.stringify(state.meals));
+  trySet(STORAGE_KEYS.measures, JSON.stringify(state.measures));
+  trySet(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
+  trySet(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
   if (state.isDemoMode) {
-    safeStorageSet(STORAGE_KEYS.demoMode, "1");
+    trySet(STORAGE_KEYS.demoMode, "1");
   } else {
     safeStorageRemove(STORAGE_KEYS.demoMode);
   }
   if (state.lastBackupIso) {
-    safeStorageSet(STORAGE_KEYS.lastBackup, state.lastBackupIso);
+    trySet(STORAGE_KEYS.lastBackup, state.lastBackupIso);
   } else {
     safeStorageRemove(STORAGE_KEYS.lastBackup);
   }
@@ -216,6 +237,10 @@ export function persistAllState(state) {
       lastBackupIso: state.lastBackupIso || ""
     });
   }
+  return {
+    ok: failedKeys.length === 0,
+    failedKeys
+  };
 }
 
 function openIdb() {
@@ -379,7 +404,13 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
   const d = obj.data;
   if (!d || typeof d !== "object") throw new Error("Bloc 'data' manquant.");
   if (!Array.isArray(d.meals)) throw new Error("'meals' doit être un tableau.");
+  if (d.meals.length > MAX_BACKUP_MEALS) {
+    throw new Error(`Trop de repas dans la sauvegarde (max ${MAX_BACKUP_MEALS}).`);
+  }
   if (!Array.isArray(d.measures)) throw new Error("'measures' doit être un tableau.");
+  if (d.measures.length > MAX_BACKUP_MEASURES) {
+    throw new Error(`Trop de mesures dans la sauvegarde (max ${MAX_BACKUP_MEASURES}).`);
+  }
   if (d.rotationIdx !== undefined && (!Number.isFinite(Number(d.rotationIdx)) || Number(d.rotationIdx) < 0)) {
     throw new Error("'rotationIdx' invalide.");
   }
@@ -387,7 +418,14 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
   const cleanMeasures = dedupeEntriesById(d.measures.map((m, idx) => validateMeasureEntry(m, idx)), "m");
   const cleanSteps = {};
   if (d.checkedSteps && typeof d.checkedSteps === "object" && !Array.isArray(d.checkedSteps)) {
-    Object.keys(d.checkedSteps).forEach(k => {
+    const stepKeys = Object.keys(d.checkedSteps);
+    if (stepKeys.length > MAX_BACKUP_CHECKED_STEPS) {
+      throw new Error(`Trop d'étapes cochées dans la sauvegarde (max ${MAX_BACKUP_CHECKED_STEPS}).`);
+    }
+    stepKeys.forEach(k => {
+      if (k.length > MAX_STEP_KEY_LEN) {
+        throw new Error(`Clé d'étape cochée trop longue dans la sauvegarde (max ${MAX_STEP_KEY_LEN} caractères).`);
+      }
       if (typeof d.checkedSteps[k] === "boolean") cleanSteps[k] = d.checkedSteps[k];
     });
   }
@@ -408,9 +446,17 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     }
     nextPhaseStartedAt = cleanPs;
   }
-  const cleanSavedFoods = Array.isArray(d.savedFoods)
-    ? d.savedFoods.map(normalizeSavedFood).filter(Boolean)
-    : [];
+  let cleanSavedFoods = [];
+  if (Array.isArray(d.savedFoods)) {
+    if (d.savedFoods.length > MAX_BACKUP_SAVED_FOODS) {
+      throw new Error(`Trop d'aliments enregistrés dans la sauvegarde (max ${MAX_BACKUP_SAVED_FOODS}).`);
+    }
+    cleanSavedFoods = d.savedFoods.map(item => normalizeSavedFood(item, { strict: true })).filter(Boolean);
+  }
+  const rawExportedAt = typeof obj.exportedAt === "string" ? obj.exportedAt.trim() : "";
+  if (rawExportedAt.length > 64) {
+    throw new Error("'exportedAt' trop long dans la sauvegarde.");
+  }
   return {
     profile: nextProfile,
     dayType: nextDayType,
@@ -421,7 +467,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     measures: cleanMeasures,
     checkedSteps: cleanSteps,
     savedFoods: cleanSavedFoods,
-    exportedAt: typeof obj.exportedAt === "string" && obj.exportedAt.trim() ? obj.exportedAt : new Date().toISOString()
+    exportedAt: rawExportedAt || new Date().toISOString()
   };
 }
 

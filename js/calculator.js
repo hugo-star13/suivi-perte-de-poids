@@ -181,9 +181,16 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   };
 }
 
+export const MAX_MEAL_NAME_LEN = 200;
+export const MAX_ENTRY_ID_LEN = 120;
+
 export function validateMeasureEntry(m, idx = 0) {
   if (!m || typeof m.date !== "string" || !isValidCalendarDate(m.date)) {
     throw new Error(`Date calendaire invalide sur la mesure #${idx + 1}.`);
+  }
+  const rawId = typeof m.id === "string" ? m.id.trim() : "";
+  if (rawId.length > MAX_ENTRY_ID_LEN) {
+    throw new Error(`Identifiant trop long sur la mesure #${idx + 1} (max ${MAX_ENTRY_ID_LEN} caractères).`);
   }
   const weight = Number(m.weight);
   if (!Number.isFinite(weight) || weight < 30 || weight > 300) {
@@ -204,7 +211,7 @@ export function validateMeasureEntry(m, idx = 0) {
     throw new Error(`Masse maigre invalide sur la mesure #${idx + 1} (doit être inférieure au poids).`);
   }
   return {
-    id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+    id: rawId || `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
     date: m.date,
     weight,
     fat,
@@ -215,8 +222,16 @@ export function validateMeasureEntry(m, idx = 0) {
 }
 
 export function validateMealEntry(m, idx = 0) {
-  if (!m || typeof m.name !== "string" || !m.name.trim()) {
+  const cleanName = (m && typeof m.name === "string") ? m.name.trim() : "";
+  if (!cleanName) {
     throw new Error(`Repas #${idx + 1} sans nom.`);
+  }
+  if (cleanName.length > MAX_MEAL_NAME_LEN) {
+    throw new Error(`Nom trop long sur le repas #${idx + 1} (max ${MAX_MEAL_NAME_LEN} caractères).`);
+  }
+  const rawId = typeof m.id === "string" ? m.id.trim() : "";
+  if (rawId.length > MAX_ENTRY_ID_LEN) {
+    throw new Error(`Identifiant trop long sur le repas #${idx + 1} (max ${MAX_ENTRY_ID_LEN} caractères).`);
   }
   const kcal = Number(m.kcal);
   const p = Number(m.p || 0);
@@ -236,10 +251,8 @@ export function validateMealEntry(m, idx = 0) {
   }
   const dateStr = (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd();
   const source = m.source === "plan" ? "plan" : "extra";
-  const id = (typeof m.id === "string" && m.id.trim())
-    ? m.id.trim()
-    : `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
-  return { id, date: dateStr, name: m.name.trim(), kcal, p, l, g, source };
+  const id = rawId || `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
+  return { id, date: dateStr, name: cleanName, kcal, p, l, g, source };
 }
 
 export function getMeasureLeanKg(m) {

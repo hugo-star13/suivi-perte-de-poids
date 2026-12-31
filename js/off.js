@@ -4,6 +4,12 @@ export const OFF_FIELDS_SEARCH = "code,product_name,product_name_fr,brands,nutri
 export const OFF_FIELDS_PRODUCT = "code,product_name,product_name_fr,brands,nutriments,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit";
 
 export const MAX_SAVED_FOODS = 40;
+export const MAX_FOOD_NAME_LEN = 200;
+export const MAX_FOOD_BRAND_LEN = 120;
+export const MAX_FOOD_CODE_LEN = 64;
+export const MAX_FOOD_UNIT_ID_LEN = 40;
+export const MAX_FOOD_UNIT_LABEL_LEN = 80;
+export const MAX_FOOD_UNITS = 10;
 
 export function makeUserError(msg) {
   const e = new Error(msg);
@@ -167,42 +173,76 @@ export function foodIdentityKey(item) {
   return name ? `txt:${name}|${brand}` : "";
 }
 
-export function normalizeSavedFood(raw) {
+export function normalizeSavedFood(raw, { strict = false } = {}) {
   if (!raw || typeof raw !== "object") return null;
-  const name = String(raw.name || "").trim();
-  if (!name) return null;
+  const rawName = String(raw.name || "").trim();
+  if (!rawName) return null;
+  const rawBrand = String(raw.brand || "").trim();
+  const rawCode = String(raw.code || "").trim();
+  if (strict) {
+    if (rawName.length > MAX_FOOD_NAME_LEN) {
+      throw new Error(`Nom d'aliment trop long (max ${MAX_FOOD_NAME_LEN} caractères).`);
+    }
+    if (rawBrand.length > MAX_FOOD_BRAND_LEN) {
+      throw new Error(`Marque d'aliment trop longue (max ${MAX_FOOD_BRAND_LEN} caractères).`);
+    }
+    if (rawCode.length > MAX_FOOD_CODE_LEN) {
+      throw new Error(`Code-barres d'aliment trop long (max ${MAX_FOOD_CODE_LEN} caractères).`);
+    }
+    if (Array.isArray(raw.units) && raw.units.length > MAX_FOOD_UNITS) {
+      throw new Error(`Trop d'unités sur un aliment enregistré (max ${MAX_FOOD_UNITS}).`);
+    }
+  }
+  const name = rawName.slice(0, MAX_FOOD_NAME_LEN);
+  const brand = rawBrand.slice(0, MAX_FOOD_BRAND_LEN);
+  const code = rawCode.slice(0, MAX_FOOD_CODE_LEN);
   const kcal100 = Number(raw.kcal100);
   if (!Number.isFinite(kcal100) || kcal100 < 0 || kcal100 > 1000) return null;
   const safeMacro100 = v => {
     const num = Number(v);
     return Number.isFinite(num) && num >= 0 && num <= 100 ? num : 0;
   };
-  let units = Array.isArray(raw.units) ? raw.units.filter(u => u && typeof u.id === "string" && typeof u.label === "string").map(u => {
-    const clean = {
-      id: u.id,
-      label: u.label,
-      gramsPerUnit: (u.gramsPerUnit === null || u.gramsPerUnit === undefined) ? null : Number(u.gramsPerUnit),
-      metricUnit: u.metricUnit === "ml" ? "ml" : "g",
-      defaultQty: Number.isFinite(Number(u.defaultQty)) && Number(u.defaultQty) > 0 ? Number(u.defaultQty) : 100,
-      isMetric: Boolean(u.isMetric)
-    };
-    if (u.perServing && typeof u.perServing === "object" && Number.isFinite(Number(u.perServing.kcal))) {
-      clean.perServing = {
-        kcal: Math.max(0, Number(u.perServing.kcal)),
-        p: Math.max(0, Number(u.perServing.p || 0)),
-        l: Math.max(0, Number(u.perServing.l || 0)),
-        g: Math.max(0, Number(u.perServing.g || 0))
-      };
-    }
-    return clean;
-  }) : [];
+  let units = Array.isArray(raw.units)
+    ? raw.units
+        .filter(u => u && typeof u.id === "string" && typeof u.label === "string")
+        .slice(0, MAX_FOOD_UNITS)
+        .map(u => {
+          const uId = u.id.trim();
+          const uLabel = u.label.trim();
+          if (strict) {
+            if (uId.length > MAX_FOOD_UNIT_ID_LEN) {
+              throw new Error(`Identifiant d'unité trop long (max ${MAX_FOOD_UNIT_ID_LEN} caractères).`);
+            }
+            if (uLabel.length > MAX_FOOD_UNIT_LABEL_LEN) {
+              throw new Error(`Libellé d'unité trop long (max ${MAX_FOOD_UNIT_LABEL_LEN} caractères).`);
+            }
+          }
+          const clean = {
+            id: uId.slice(0, MAX_FOOD_UNIT_ID_LEN),
+            label: uLabel.slice(0, MAX_FOOD_UNIT_LABEL_LEN),
+            gramsPerUnit: (u.gramsPerUnit === null || u.gramsPerUnit === undefined) ? null : Number(u.gramsPerUnit),
+            metricUnit: u.metricUnit === "ml" ? "ml" : "g",
+            defaultQty: Number.isFinite(Number(u.defaultQty)) && Number(u.defaultQty) > 0 ? Number(u.defaultQty) : 100,
+            isMetric: Boolean(u.isMetric)
+          };
+          if (u.perServing && typeof u.perServing === "object" && Number.isFinite(Number(u.perServing.kcal))) {
+            clean.perServing = {
+              kcal: Math.max(0, Number(u.perServing.kcal)),
+              p: Math.max(0, Number(u.perServing.p || 0)),
+              l: Math.max(0, Number(u.perServing.l || 0)),
+              g: Math.max(0, Number(u.perServing.g || 0))
+            };
+          }
+          return clean;
+        })
+    : [];
   if (!units.length) {
     units = [{ id: "g", label: "g", gramsPerUnit: 1, metricUnit: "g", defaultQty: 100, isMetric: true }];
   }
   return {
-    code: String(raw.code || "").trim(),
+    code,
     name,
-    brand: String(raw.brand || "").trim(),
+    brand,
     kcal100,
     prot100: safeMacro100(raw.prot100),
     fat100: safeMacro100(raw.fat100),

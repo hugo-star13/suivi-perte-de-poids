@@ -71,7 +71,9 @@ import {
   requestPersistentStorage,
   buildBackupObject,
   validateBackupObject,
-  shouldRemindBackup
+  shouldRemindBackup,
+  MAX_BACKUP_BYTES,
+  getUtf8ByteLength
 } from "./storage.js";
 import {
   CHART_METRICS,
@@ -127,7 +129,7 @@ function getStateSnapshot() {
 }
 
 function persistState() {
-  persistAllState(getStateSnapshot());
+  return persistAllState(getStateSnapshot());
 }
 
 // ---------------------------------------------------------------------------
@@ -2095,7 +2097,7 @@ function applyBackupObject(obj) {
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  const persistRes = persistState();
   closeWelcomeModal(true);
   syncPhasePills();
   fillProfileForm(profile);
@@ -2108,8 +2110,14 @@ function applyBackupObject(obj) {
   renderMeasuresTable();
   renderChart();
   renderBackupMeta();
-  document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
-  toast("Sauvegarde validée et restaurée");
+  if (persistRes && !persistRes.ok) {
+    document.getElementById("backupStatus").textContent =
+      `Restauré en mémoire (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}), mais le stockage local est plein (${persistRes.failedKeys.length} clé${persistRes.failedKeys.length > 1 ? "s" : ""} non enregistrée${persistRes.failedKeys.length > 1 ? "s" : ""}).`;
+    toast("Stockage local saturé : certaines données n'ont pas pu être enregistrées");
+  } else {
+    document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
+    toast("Sauvegarde validée et restaurée");
+  }
   return true;
 }
 
@@ -2151,10 +2159,20 @@ document.getElementById("copyBackupBtn").addEventListener("click", async () => {
 document.getElementById("importFileInput").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (file.size > MAX_BACKUP_BYTES) {
+    document.getElementById("backupStatus").textContent = "Schéma rejeté : fichier de sauvegarde trop volumineux (max 2 Mo).";
+    toast("Fichier trop volumineux (max 2 Mo)");
+    e.target.value = "";
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      applyBackupObject(JSON.parse(reader.result));
+      const text = String(reader.result || "");
+      if (getUtf8ByteLength(text) > MAX_BACKUP_BYTES) {
+        throw new Error("fichier de sauvegarde trop volumineux (max 2 Mo).");
+      }
+      applyBackupObject(JSON.parse(text));
     } catch (err) {
       document.getElementById("backupStatus").textContent = "Schéma rejeté : " + err.message;
       toast("Fichier invalide");
@@ -2175,6 +2193,11 @@ document.getElementById("restorePasteBtn").addEventListener("click", () => {
   if (!raw) {
     document.getElementById("backupStatus").textContent = "Collez d'abord le contenu JSON de votre sauvegarde.";
     toast("Champ JSON vide");
+    return;
+  }
+  if (getUtf8ByteLength(raw) > MAX_BACKUP_BYTES) {
+    document.getElementById("backupStatus").textContent = "Schéma rejeté : contenu JSON trop volumineux (max 2 Mo).";
+    toast("JSON trop volumineux (max 2 Mo)");
     return;
   }
   try {

@@ -17,6 +17,12 @@ export const CHART_METRICS = {
 };
 
 export const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
+export const MAX_CALORIE_CHART_BARS = 180;
+
+function ymdToEpochDay(ymd) {
+  const [y, mo, d] = ymd.split("-").map(Number);
+  return Math.floor(Date.UTC(y, mo - 1, d) / 86400000);
+}
 
 function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
   const items = activeKeys.map(k => {
@@ -367,7 +373,72 @@ export function renderCalorieReport({
   svgEl.classList.remove("is-empty");
   svgEl.setAttribute("viewBox", "0 0 640 230");
 
-  const maxDay = Math.max(...days.map(d => d.plan + d.extra), 0);
+  // Precompute 7-day rolling averages over logged dates in O(N) using a sliding window
+  const rollingByDate = new Map();
+  if (allSortedDates.length) {
+    const epochDays = allSortedDates.map(ymdToEpochDay);
+    const dayTotals = allSortedDates.map(dt => {
+      const e = byDate.get(dt);
+      return e.plan + e.extra;
+    });
+    let winLeft = 0;
+    let winSum = 0;
+    for (let i = 0; i < allSortedDates.length; i++) {
+      winSum += dayTotals[i];
+      const minDay = epochDays[i] - 6;
+      while (epochDays[winLeft] < minDay) {
+        winSum -= dayTotals[winLeft];
+        winLeft++;
+      }
+      const count = i - winLeft + 1;
+      rollingByDate.set(allSortedDates[i], { avg: winSum / count, count });
+    }
+  }
+
+  let displayDays = days;
+  if (range === "all" && days.length > MAX_CALORIE_CHART_BARS) {
+    const bucketCount = MAX_CALORIE_CHART_BARS;
+    displayDays = [];
+    for (let b = 0; b < bucketCount; b++) {
+      const startIdx = Math.floor((b * days.length) / bucketCount);
+      const endIdx = Math.floor(((b + 1) * days.length) / bucketCount);
+      if (endIdx <= startIdx) continue;
+      let bPlan = 0;
+      let bExtra = 0;
+      let bLogged = 0;
+      let lastLoggedDate = null;
+      let containsSel = false;
+      for (let j = startIdx; j < endIdx; j++) {
+        const item = days[j];
+        if (item.date === selYmd) containsSel = true;
+        if (item.hasLogs) {
+          bPlan += item.plan;
+          bExtra += item.extra;
+          bLogged++;
+          lastLoggedDate = item.date;
+        }
+      }
+      const firstDate = days[startIdx].date;
+      const lastDate = days[endIdx - 1].date;
+      displayDays.push({
+        date: lastDate,
+        rangeStart: firstDate,
+        rangeEnd: lastDate,
+        bucketDays: bLogged,
+        plan: bLogged ? bPlan / bLogged : 0,
+        extra: bLogged ? bExtra / bLogged : 0,
+        hasLogs: bLogged > 0,
+        isSel: containsSel,
+        rollingDate: lastLoggedDate
+      });
+    }
+  }
+
+  let maxDay = 0;
+  for (let i = 0; i < displayDays.length; i++) {
+    const tot = displayDays[i].plan + displayDays[i].extra;
+    if (tot > maxDay) maxDay = tot;
+  }
   const rawMax = Math.max(maxDay, targetKcal, 500);
   const yMax = Math.ceil((rawMax * 1.15) / 250) * 250;
 
@@ -387,13 +458,13 @@ export function renderCalorieReport({
     grid += `<text x="8" y="${y + 4}" font-size="10.5" fill="currentColor" opacity="0.65">${formatInt(val)}</text>`;
   }
 
-  const slotW = plotW / days.length;
-  const barW = Math.min(44, Math.max(4, slotW * 0.65));
-  const labelStep = days.length > 14 ? Math.max(2, Math.ceil((days.length - 1) / 5)) : 2;
-  const selIdx = days.findIndex(d => d.date === selYmd);
+  const slotW = plotW / displayDays.length;
+  const barW = Math.min(44, Math.max(2, slotW * 0.65));
+  const labelStep = displayDays.length > 14 ? Math.max(2, Math.ceil((displayDays.length - 1) / 5)) : 2;
+  const selIdx = displayDays.findIndex(d => (d.isSel !== undefined ? d.isSel : d.date === selYmd));
   const rollingPts = [];
 
-  const bars = days.map((d, i) => {
+  const bars = displayDays.map((d, i) => {
     const cx = leftX + slotW * i + slotW / 2;
     const x = cx - barW / 2;
     const total = d.plan + d.extra;
@@ -401,10 +472,12 @@ export function renderCalorieReport({
     const extraH = (d.extra / yMax) * plotH;
     const yPlan = bottomY - planH;
     const yExtra = yPlan - extraH;
-    const isSel = d.date === selYmd;
+    const isSel = d.isSel !== undefined ? d.isSel : (d.date === selYmd);
     const dm = `${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`;
     const tip = d.hasLogs
-      ? `${d.date} · Total ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})`
+      ? (d.rangeStart && d.rangeStart !== d.rangeEnd
+          ? `${d.rangeStart} → ${d.rangeEnd} (${d.bucketDays} j) · Moy. ${formatInt(total)} kcal/j (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})`
+          : `${d.date} · Total ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})`)
       : `${d.date} · Aucun repas enregistré`;
     const selBg = isSel ? `<rect x="${x - 3}" y="${topY - 6}" width="${barW + 6}" height="${plotH + 10}" rx="5" fill="currentColor" opacity="0.07" />` : "";
     const rectPlan = d.plan > 0 ? `<rect x="${x}" y="${yPlan}" width="${barW}" height="${Math.max(1, planH)}" fill="var(--accent)" rx="${d.extra > 0 ? 0 : Math.min(4, barW / 3)}"><title>${escapeHtml(tip)}</title></rect>` : "";
@@ -412,32 +485,30 @@ export function renderCalorieReport({
     const emptyTick = !d.hasLogs ? `<circle cx="${cx}" cy="${bottomY - 2}" r="1.8" fill="currentColor" opacity="0.22"><title>${escapeHtml(tip)}</title></circle>` : "";
 
     if (d.hasLogs) {
-      const winStart = addDaysYmd(d.date, -6);
-      const winVals = [];
-      byDate.forEach((entry, dt) => {
-        if (dt >= winStart && dt <= d.date) winVals.push(entry.plan + entry.extra);
-      });
-      const rollAvg = winVals.reduce((s, v) => s + v, 0) / Math.max(1, winVals.length);
-      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: Math.round(rollAvg), count: winVals.length });
+      const rollDate = d.rollingDate || d.date;
+      const roll = rollingByDate.get(rollDate);
+      if (roll) {
+        rollingPts.push({ cx, y: yFor(roll.avg), date: rollDate, val: Math.round(roll.avg), count: roll.count });
+      }
     }
 
-    const showKcalLbl = d.hasLogs && (days.length <= 7 || isSel);
+    const showKcalLbl = d.hasLogs && (displayDays.length <= 7 || isSel);
     const topLabelY = Math.max(26, yExtra - 5);
     const totalLbl = showKcalLbl
       ? `<text x="${cx}" y="${topLabelY}" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.85">${formatInt(total)}</text>`
       : "";
 
     let showDateLbl = false;
-    if (days.length <= 7) {
+    if (displayDays.length <= 7) {
       showDateLbl = true;
     } else if (isSel) {
       showDateLbl = true;
     } else {
       const nearSel = selIdx >= 0 && Math.abs(i - selIdx) === 1;
-      const beforeLast = i === days.length - 2;
+      const beforeLast = i === displayDays.length - 2;
       if (!nearSel && !beforeLast) {
-        if (days.length <= 14) showDateLbl = (i % 2 === 0 || i === days.length - 1);
-        else showDateLbl = (i === 0 || i === days.length - 1 || i % labelStep === 0);
+        if (displayDays.length <= 14) showDateLbl = (i % 2 === 0 || i === displayDays.length - 1);
+        else showDateLbl = (i === 0 || i === displayDays.length - 1 || i % labelStep === 0);
       }
     }
 
