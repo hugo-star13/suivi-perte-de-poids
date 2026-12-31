@@ -5,9 +5,10 @@
   --text: #111827;
   --muted: #5b6472;
   --border: #dde3ec;
+  --border-control: #767e8a;
   --accent: #0f766e;
   --accent-soft: #ccfbf1;
-  --protein: #15803d;
+  --protein: #166534;
   --fat: #9a4607;
   --carb: #1d4ed8;
   --danger: #b91c1c;
@@ -22,6 +23,7 @@
   --text: #f0f6fc;
   --muted: #8b949e;
   --border: #30363d;
+  --border-control: #6e7681;
   --accent: #2dd4bf;
   --accent-soft: #134e4a;
   --protein: #4ade80;
@@ -38,6 +40,7 @@
     --text: #f0f6fc;
     --muted: #8b949e;
     --border: #30363d;
+    --border-control: #6e7681;
     --accent: #2dd4bf;
     --accent-soft: #134e4a;
     --protein: #4ade80;
@@ -222,7 +225,7 @@ section.tab.active { display: block; }
 .pill {
   padding: 7px 13px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   background: var(--surface-2);
   color: var(--text);
   font-size: 0.84rem;
@@ -278,7 +281,7 @@ button.action {
 button.secondary {
   background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   padding: 9px 12px;
   border-radius: 10px;
   cursor: pointer;
@@ -312,7 +315,7 @@ input, textarea, select {
   width: 100%;
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   background: var(--surface-2);
   color: var(--text);
   font-family: inherit;
@@ -456,7 +459,7 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
   color: var(--text);
 }
 .recipe-inline {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-control);
   background: var(--surface);
 }
 .recipe-inline > summary {
@@ -758,7 +761,7 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
@@ -790,7 +793,7 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 .saved-food-chip > button.chip-del {
   background: transparent;
   border: none;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--border-control);
   border-radius: 0 999px 999px 0;
   color: var(--muted);
   padding: 6px 10px;
@@ -809,7 +812,7 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 }
 button.star-btn {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   color: var(--muted);
   border-radius: 9px;
   min-width: 38px;
