@@ -1,5 +1,4 @@
 import json
-import math
 import re
 from pathlib import Path
 from PIL import Image
@@ -253,15 +252,22 @@ print("RECIPES, CHIA & NO-FISH CHECK: OK")
 # 6. Feature & security regression checks
 app_js = js_texts["app.js"]
 off_js = js_texts["off.js"]
+scanner_js = js_texts["scanner.js"]
 storage_js = js_texts["storage.js"]
 sync_js = js_texts["sync.js"]
 assert "X-User-Agent" not in off_js
+assert "cdn.jsdelivr.net" not in scanner_js and "fastly.jsdelivr.net" not in scanner_js
+assert "./vendor/barcode-detector/pure.js" in scanner_js
+assert "setZXingModuleOverrides" in scanner_js and "zxing_reader.wasm" in scanner_js
+assert "./js/vendor/barcode-detector/pure.js" in precache
+assert "./js/vendor/barcode-detector/zxing_reader.wasm" in precache
 assert "etapes" not in app_js.lower() or "étapes cochées" in app_js
 assert '"s3", "s3"' in app_js and '"s8_bf", "s8"' in app_js and '"s8_sn", "s8"' in app_js
 assert "gistToken" not in storage_js.split("buildBackupObject")[1].split("validateBackupObject")[0]
 assert "PBKDF2" in sync_js and "AES-GCM" in sync_js
 assert "seche_food_favorites" in storage_js
 assert "hydrateFromIdbIfEmpty" in app_js and "shouldRemindBackup" in app_js
+assert 'http-equiv="Content-Security-Policy"' in html
 print("SECURITY & FEATURE CHECKS: OK")
 
 # 7. Privacy & secret audit across all repo source files

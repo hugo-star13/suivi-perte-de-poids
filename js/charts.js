@@ -7,7 +7,13 @@ import {
   diffDaysYmd,
   getTodayYmd
 } from "./utils.js";
-import { computeTargets, getProfileLeanKg, getProfileMusclePct, getChartMetricValue } from "./calculator.js";
+import {
+  computeTargets,
+  computeWeightTrendSeries,
+  getProfileLeanKg,
+  getProfileMusclePct,
+  getChartMetricValue
+} from "./calculator.js";
 
 export const CHART_METRICS = {
   weight: { label: "Poids", unit: "kg", axis: "kg", color: "var(--accent)" },
@@ -16,14 +22,43 @@ export const CHART_METRICS = {
   lean:   { label: "Masse maigre", unit: "kg", axis: "kg", color: "var(--carb)" }
 };
 
-export const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
+const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
+export const MAX_CALORIE_CHART_BARS = 180;
 
-function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
-  const items = activeKeys.map(k => {
+function ymdToEpochDay(ymd) {
+  const [y, mo, d] = ymd.split("-").map(Number);
+  return Math.floor(Date.UTC(y, mo - 1, d) / 86400000);
+}
+
+const WEIGHT_RANGE_DAYS = {
+  "7d": 7,
+  "14d": 14,
+  "30d": 30
+};
+
+function renderChartLegend(legendEl, activeKeys, visibleSeries, visibleTrendSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
+  const items = [];
+  activeKeys.forEach(k => {
     const meta = CHART_METRICS[k];
-    const vals = allSeries.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
+    if (k === "weight") {
+      const latestTrend = visibleTrendSeries.length
+        ? `${formatDec(visibleTrendSeries[visibleTrendSeries.length - 1].trendWeight, 1)} kg`
+        : "—";
+      const rawVals = visibleSeries.map(m => getChartMetricValue(m, "weight")).filter(v => v > 0);
+      const latestRaw = rawVals.length ? `${formatDec(rawVals[rawVals.length - 1], 1)} kg` : "—";
+      items.push(
+        `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>Tendance EWMA</strong> : <span class="nums">${escapeHtml(latestTrend)}</span></span></span>`
+      );
+      items.push(
+        `<span class="legend-item"><span class="legend-swatch legend-swatch-muted" style="background:${meta.color}"></span><span>Poids brut : <span class="nums">${escapeHtml(latestRaw)}</span></span></span>`
+      );
+      return;
+    }
+    const vals = visibleSeries.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
     const latest = vals.length ? `${formatDec(vals[vals.length - 1], 1)} ${meta.unit}` : "—";
-    return `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>${escapeHtml(meta.label)}</strong> : <span class="nums">${escapeHtml(latest)}</span></span></span>`;
+    items.push(
+      `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>${escapeHtml(meta.label)}</strong> : <span class="nums">${escapeHtml(latest)}</span></span></span>`
+    );
   });
   if (selectedMetrics.has("lean") && profileLeanKg !== null) {
     items.push(`<span class="legend-item"><span class="nums">Réf. LBM : ${escapeHtml(formatDec(profileLeanKg, 1))} kg</span></span>`);
@@ -98,6 +133,10 @@ function applyRovingTabindex(state, seriesIdx, pointIdx) {
 }
 
 function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, defaultPointIdx = 0 } = {}) {
+  if (!svgEl || typeof svgEl.querySelectorAll !== "function") {
+    if (readoutEl) readoutEl.textContent = "";
+    return;
+  }
   const pointEls = Array.from(svgEl.querySelectorAll(".chart-point"));
   const grouped = new Map();
   pointEls.forEach(el => {
@@ -159,7 +198,7 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
         if (typeof targetEl.scrollIntoView === "function") {
           targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
-        setChartReadout(state, targetEl.dataset.readout || "", false);
+        setChartReadout(state, targetEl.getAttribute("aria-label") || "", false);
       }
     });
 
@@ -175,7 +214,7 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
           pt.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
         const fromOutside = !e.relatedTarget || !svgEl.contains(e.relatedTarget);
-        setChartReadout(state, pt.dataset.readout || "", fromOutside);
+        setChartReadout(state, pt.getAttribute("aria-label") || "", fromOutside);
       }
     });
 
@@ -183,7 +222,7 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
       const pt = e.target.closest(".chart-point");
       if (!pt || !svgEl.contains(pt) || pt === state.lastHoverEl) return;
       state.lastHoverEl = pt;
-      setChartReadout(state, pt.dataset.readout || "", true);
+      setChartReadout(state, pt.getAttribute("aria-label") || "", true);
     });
 
     svgEl.addEventListener("pointerleave", () => {
@@ -198,7 +237,7 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
       const pIdx = series.indexOf(pt);
       if (pIdx >= 0) {
         applyRovingTabindex(state, sIdx, pIdx);
-        setChartReadout(state, pt.dataset.readout || "", true);
+        setChartReadout(state, pt.getAttribute("aria-label") || "", true);
       }
     });
   }
@@ -213,12 +252,16 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
 
   const activeEl = applyRovingTabindex(state, defaultSeriesIdx, defaultPointIdx);
   if (readoutEl && activeEl) {
-    readoutEl.textContent = activeEl.dataset.readout || "";
+    readoutEl.textContent = activeEl.getAttribute("aria-label") || "";
   }
 }
 
-function renderEmptySvg(svgEl, lines, { readoutEl = null, title = "" } = {}) {
-  const emptyMsg = lines.join(" ");
+function renderEmptySvg(svgEl, lines, optionsOrPrefix = {}) {
+  const opts = typeof optionsOrPrefix === "string"
+    ? { title: optionsOrPrefix }
+    : (optionsOrPrefix || {});
+  const { readoutEl = null, title = "", summaryEl = null } = opts;
+  const emptyMsg = lines.join(" ").replace(/\s+/g, " ").trim();
   svgEl.classList.add("is-empty");
   svgEl.setAttribute("viewBox", "0 0 360 110");
   svgEl.setAttribute("aria-label", title ? `${title} : ${emptyMsg}` : emptyMsg);
@@ -228,46 +271,131 @@ function renderEmptySvg(svgEl, lines, { readoutEl = null, title = "" } = {}) {
   ).join("");
   svgEl.innerHTML = `<text aria-hidden="true" text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
   clearChartControllerState(svgEl, readoutEl, emptyMsg);
+  if (summaryEl) {
+    summaryEl.textContent = emptyMsg;
+  }
 }
 
-export function renderWeightChart({ svgEl, legendEl, readoutEl = null, measures, profile, selectedMetrics }) {
+function formatAxisDate(ymd, includeYear = false) {
+  const dm = `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
+  return includeYear ? `${dm}/${ymd.slice(2, 4)}` : dm;
+}
+
+function buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate) {
+  const tickCount = Math.min(5, totalSpanDays + 1);
+  const rawDates = [];
+  for (let k = 0; k < tickCount; k++) {
+    const offset = Math.round((totalSpanDays * k) / Math.max(1, tickCount - 1));
+    const dt = addDaysYmd(minDate, offset);
+    if (!rawDates.length || rawDates[rawDates.length - 1] !== dt) {
+      rawDates.push(dt);
+    }
+  }
+  if (rawDates[rawDates.length - 1] !== maxDate) {
+    rawDates.push(maxDate);
+  }
+  const minGapPx = 64;
+  const filtered = [];
+  const lastX = xForDate(maxDate);
+  for (let i = 0; i < rawDates.length; i++) {
+    const dt = rawDates[i];
+    const x = xForDate(dt);
+    if (i === 0) {
+      filtered.push({ date: dt, x });
+      continue;
+    }
+    if (i === rawDates.length - 1) {
+      if (filtered.length > 1 && x - filtered[filtered.length - 1].x < minGapPx) {
+        filtered.pop();
+      }
+      filtered.push({ date: dt, x });
+      continue;
+    }
+    const prevX = filtered[filtered.length - 1].x;
+    if (x - prevX >= minGapPx && lastX - x >= minGapPx) {
+      filtered.push({ date: dt, x });
+    }
+  }
+  return filtered;
+}
+
+export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl = null, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
-  const allSeries = [...measures].sort((a, b) => a.date.localeCompare(b.date));
-  const series = allSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
+  const filtered = measures.filter(m => m && isValidCalendarDate(m.date));
+  const allSeries = measuresSorted
+    ? filtered
+    : filtered.sort((a, b) => a.date.localeCompare(b.date));
+
+  // Compute EWMA trend over full chronological history BEFORE slicing to the active range
+  const fullTrendSeries = computeWeightTrendSeries(allSeries);
+  const trendByDate = new Map(fullTrendSeries.map(p => [p.date, p]));
+
+  const winDays = WEIGHT_RANGE_DAYS[range] || null;
+  let windowStart = null;
+  if (winDays && allSeries.length) {
+    const anchorDate = allSeries[allSeries.length - 1].date;
+    windowStart = addDaysYmd(anchorDate, -(winDays - 1));
+  }
+
+  const windowedSeries = windowStart
+    ? allSeries.filter(m => m.date >= windowStart)
+    : allSeries;
+  const visibleTrendSeries = windowStart
+    ? fullTrendSeries.filter(p => p.date >= windowStart)
+    : fullTrendSeries;
+  const series = windowedSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
   const profileLeanKg = selectedMetrics.has("lean") ? getProfileLeanKg(profile) : null;
   const profileMusclePct = selectedMetrics.has("muscle") ? getProfileMusclePct(profile) : null;
 
-  renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct);
+  renderChartLegend(legendEl, activeKeys, series, visibleTrendSeries, selectedMetrics, profileLeanKg, profileMusclePct);
 
   if (!series.length) {
+    let lines;
     if (activeKeys.length === 1 && activeKeys[0] === "lean") {
-      const lines = ["Renseignez la masse maigre (kg) ou la MG (%)", "dans vos pesées pour afficher la courbe."];
+      lines = ["Renseignez la masse maigre (kg) ou la MG (%)", "dans vos pesées pour afficher la courbe."];
       if (profileLeanKg !== null) {
         lines.push(`(Réf. profil : ${formatDec(profileLeanKg, 1)} kg)`);
       }
-      renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures" });
-      return;
-    }
-    if (activeKeys.length === 1 && activeKeys[0] === "muscle") {
-      const lines = ["Renseignez la masse musculaire (%)", "dans vos pesées pour afficher la courbe."];
+    } else if (activeKeys.length === 1 && activeKeys[0] === "muscle") {
+      lines = ["Renseignez la masse musculaire (%)", "dans vos pesées pour afficher la courbe."];
       if (profileMusclePct !== null) {
         lines.push(`(Réf. profil : ${formatDec(profileMusclePct, 1)} %)`);
       }
-      renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures" });
-      return;
+    } else {
+      lines = allSeries.length
+        ? (windowStart
+          ? ["Aucune mesure sur cette période.", "Élargissez le filtre ou ajoutez une pesée."]
+          : ["Aucune donnée renseignée pour", "les courbes sélectionnées."])
+        : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
     }
-    const lines = allSeries.length
-      ? ["Aucune donnée renseignée pour", "les courbes sélectionnées."]
-      : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
-    renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures" });
+    renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures", summaryEl });
     return;
   }
+
+  const minDate = series[0].date;
+  const maxDate = series[series.length - 1].date;
+  const totalSpanDays = diffDaysYmd(minDate, maxDate);
+  if (totalSpanDays <= 0) {
+    const lines = windowStart
+      ? ["1 seule date mesurée sur cette période.", "Élargissez le filtre ou ajoutez une pesée."]
+      : ["1 seule date mesurée pour le moment.", "Ajoutez une 2e pesée pour tracer la courbe."];
+    renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures", summaryEl });
+    return;
+  }
+
   svgEl.classList.remove("is-empty");
   svgEl.setAttribute("viewBox", "0 0 640 230");
 
   const kgKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "kg");
   const pctKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "pct");
   const kgVals = kgKeys.flatMap(k => series.map(m => getChartMetricValue(m, k)).filter(v => v > 0));
+  if (selectedMetrics.has("weight") && visibleTrendSeries.length) {
+    visibleTrendSeries.forEach(p => {
+      if (p.date >= minDate && p.date <= maxDate && p.trendWeight > 0) {
+        kgVals.push(p.trendWeight);
+      }
+    });
+  }
   const pctVals = pctKeys.flatMap(k => series.map(m => getChartMetricValue(m, k)).filter(v => v > 0));
 
   const hasKg = kgVals.length > 0;
@@ -279,7 +407,11 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, measures,
   const topY = 36;
   const bottomY = 184;
   const plotH = bottomY - topY;
-  const xFor = i => series.length === 1 ? (leftX + rightX) / 2 : leftX + i * ((rightX - leftX) / (series.length - 1));
+  const plotW = rightX - leftX;
+  const xForDate = dateStr => {
+    const offset = diffDaysYmd(minDate, dateStr);
+    return Number((leftX + (offset / totalSpanDays) * plotW).toFixed(2));
+  };
 
   let minKg = 0;
   let maxKg = 2;
@@ -314,8 +446,8 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, measures,
     spanPct = Math.max(2, maxPct - minPct);
   }
 
-  const yKg = v => bottomY - ((v - minKg) / spanKg) * plotH;
-  const yPct = v => bottomY - ((v - minPct) / spanPct) * plotH;
+  const yKg = v => Number((bottomY - ((v - minKg) / spanKg) * plotH).toFixed(2));
+  const yPct = v => Number((bottomY - ((v - minPct) / spanPct) * plotH).toFixed(2));
 
   let grid = `<text x="8" y="22" font-size="10.5" fill="currentColor" opacity="0.65">${hasKg ? "kg" : "%"}</text>`;
   if (dualAxis) {
@@ -364,51 +496,98 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, measures,
   activeKeys.forEach(key => {
     const meta = CHART_METRICS[key];
     const yFn = meta.axis === "kg" ? yKg : yPct;
-    const segments = [];
-    let currentSeg = [];
+    if (key === "weight") {
+      // Muted raw weight markers with tooltip showing both raw and EWMA trend weight
+      const rawPts = series
+        .filter(m => getChartMetricValue(m, "weight") > 0)
+        .map(m => {
+          const v = getChartMetricValue(m, "weight");
+          const tr = trendByDate.get(m.date);
+          return {
+            x: xForDate(m.date),
+            y: yKg(v),
+            date: m.date,
+            val: v,
+            trendVal: tr ? tr.trendWeight : v
+          };
+        });
+      if (rawPts.length) {
+        const sIdx = plottedKeys.length;
+        plottedKeys.push("weight");
+        if (sIdx === 0) firstSeriesLen = rawPts.length;
+        pointsSvg += rawPts.map((p, ptIdx) => {
+          const label = `${p.date} · Poids brut : ${formatDec(p.val, 1)} kg · Tendance EWMA : ${formatDec(p.trendVal, 1)} kg`;
+          return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="weight" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1" /></g>`;
+        }).join("");
+      }
+
+      // Primary solid EWMA trend curve
+      const trendPts = visibleTrendSeries
+        .filter(p => p.date >= minDate && p.date <= maxDate)
+        .map(p => ({ x: xForDate(p.date), y: yKg(p.trendWeight), date: p.date, raw: p.rawWeight, trend: p.trendWeight }));
+      if (trendPts.length > 1) {
+        polylinesSvg += `<polyline data-series="weight-trend" fill="none" stroke="${meta.color}" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="${trendPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+      }
+      return;
+    }
     const allPts = [];
-    series.forEach((m, i) => {
+    series.forEach(m => {
       const v = getChartMetricValue(m, key);
       if (v > 0) {
-        const pt = { x: xFor(i), y: yFn(v), date: m.date, val: v };
-        currentSeg.push(pt);
-        allPts.push(pt);
-      } else if (currentSeg.length) {
-        segments.push(currentSeg);
-        currentSeg = [];
+        allPts.push({ x: xForDate(m.date), y: yFn(v), date: m.date, val: v });
       }
     });
-    if (currentSeg.length) segments.push(currentSeg);
-    segments.forEach(seg => {
-      if (seg.length > 1) {
-        polylinesSvg += `<polyline fill="none" stroke="${meta.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${seg.map(p => `${p.x},${p.y}`).join(" ")}" />`;
-      }
-    });
+    if (allPts.length > 1) {
+      polylinesSvg += `<polyline data-series="${escapeHtml(key)}" fill="none" stroke="${meta.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+    }
     if (allPts.length) {
       const sIdx = plottedKeys.length;
       plottedKeys.push(key);
       if (sIdx === 0) firstSeriesLen = allPts.length;
       pointsSvg += allPts.map((p, ptIdx) => {
         const label = `${p.date} · ${meta.label} : ${formatDec(p.val, 1)} ${meta.unit}`;
-        return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="${escapeHtml(key)}" data-readout="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" cx="${p.x}" cy="${p.y}" r="4" fill="${meta.color}" /></g>`;
+        return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}" /></g>`;
       }).join("");
     }
   });
 
-  const labelIndices = series.length <= 5
-    ? series.map((_, i) => i)
-    : [0, Math.floor((series.length - 1) / 2), series.length - 1];
-  const dateLabels = labelIndices.map(i =>
-    `<text x="${xFor(i)}" y="210" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(series[i].date)}</text>`
-  ).join("");
+  const includeYear = totalSpanDays > 300;
+  const dateTicks = buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate);
+  const dateLabels = dateTicks.map((t, idx) => {
+    const anchor = idx === 0 ? "start" : (idx === dateTicks.length - 1 ? "end" : "middle");
+    return `<text x="${t.x}" y="210" text-anchor="${anchor}" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(formatAxisDate(t.date, includeYear))}</text>`;
+  }).join("");
 
-  const metricNames = plottedKeys.map(k => CHART_METRICS[k].label).join(", ");
+  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}${polylinesSvg}${dateLabels}</g><g class="chart-points">${pointsSvg}</g>`;
+
+  const metricSummaries = activeKeys.map(k => {
+    const meta = CHART_METRICS[k];
+    const vals = series.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
+    if (!vals.length) return `${meta.label} : aucune donnée`;
+    const first = vals[0];
+    const last = vals[vals.length - 1];
+    if (vals.length >= 2) {
+      const diff = Number((last - first).toFixed(1));
+      const sign = diff > 0 ? "+" : "";
+      return `${meta.label} : dernier ${formatDec(last, 1)} ${meta.unit} (${sign}${formatDec(diff, 1)} ${meta.unit})`;
+    }
+    return `${meta.label} : ${formatDec(last, 1)} ${meta.unit}`;
+  });
+  if (hasTarget) {
+    metricSummaries.push(`objectif poids ${formatDec(profile.targetWeightKg, 1)} kg`);
+  }
+  const periodTxt = series.length === 1
+    ? `1 pesée le ${series[0].date}`
+    : `${series.length} pesées du ${series[0].date} au ${series[series.length - 1].date}`;
   const navHint = plottedKeys.length > 1
     ? "Utilisez les flèches gauche et droite pour parcourir les dates, haut et bas pour changer de courbe."
     : "Utilisez les flèches gauche et droite pour parcourir les points.";
-  svgEl.setAttribute("aria-label", `Graphique d'évolution (${metricNames}) : ${series.length} mesures. ${navHint}`);
+  const ariaSummary = `Graphique d'évolution des mesures (${periodTxt}). ${metricSummaries.join(" ; ")}.`;
+  svgEl.setAttribute("aria-label", `${ariaSummary} ${navHint}`);
+  if (summaryEl) {
+    summaryEl.textContent = `${ariaSummary} Consultez le tableau Historique des pesées ci-dessous pour le détail complet.`;
+  }
 
-  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}${polylinesSvg}${dateLabels}</g><g class="chart-points">${pointsSvg}</g>`;
   syncChartController(svgEl, {
     readoutEl,
     defaultSeriesIdx: 0,
@@ -422,6 +601,7 @@ export function renderCalorieReport({
   legendEl,
   svgEl,
   readoutEl = null,
+  tableBodyEl = null,
   meals,
   profile,
   dayType,
@@ -569,6 +749,9 @@ export function renderCalorieReport({
       readoutEl,
       title: "Rapport graphique des apports caloriques"
     });
+    if (tableBodyEl) {
+      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré.</td></tr>`;
+    }
     return;
   }
   if (!loggedDays.length) {
@@ -576,12 +759,80 @@ export function renderCalorieReport({
       readoutEl,
       title: "Rapport graphique des apports caloriques"
     });
+    if (tableBodyEl) {
+      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré sur cette période.</td></tr>`;
+    }
     return;
   }
   svgEl.classList.remove("is-empty");
   svgEl.setAttribute("viewBox", "0 0 640 230");
 
-  const maxDay = Math.max(...days.map(d => d.plan + d.extra), 0);
+  // Precompute 7-day rolling averages over logged dates in O(N) using a sliding window
+  const rollingByDate = new Map();
+  if (allSortedDates.length) {
+    const epochDays = allSortedDates.map(ymdToEpochDay);
+    const dayTotals = allSortedDates.map(dt => {
+      const e = byDate.get(dt);
+      return e.plan + e.extra;
+    });
+    let winLeft = 0;
+    let winSum = 0;
+    for (let i = 0; i < allSortedDates.length; i++) {
+      winSum += dayTotals[i];
+      const minDay = epochDays[i] - 6;
+      while (epochDays[winLeft] < minDay) {
+        winSum -= dayTotals[winLeft];
+        winLeft++;
+      }
+      const count = i - winLeft + 1;
+      rollingByDate.set(allSortedDates[i], { avg: winSum / count, count });
+    }
+  }
+
+  let displayDays = days;
+  if (range === "all" && days.length > MAX_CALORIE_CHART_BARS) {
+    const bucketCount = MAX_CALORIE_CHART_BARS;
+    displayDays = [];
+    for (let b = 0; b < bucketCount; b++) {
+      const startIdx = Math.floor((b * days.length) / bucketCount);
+      const endIdx = Math.floor(((b + 1) * days.length) / bucketCount);
+      if (endIdx <= startIdx) continue;
+      let bPlan = 0;
+      let bExtra = 0;
+      let bLogged = 0;
+      let lastLoggedDate = null;
+      let containsSel = false;
+      for (let j = startIdx; j < endIdx; j++) {
+        const item = days[j];
+        if (item.date === selYmd) containsSel = true;
+        if (item.hasLogs) {
+          bPlan += item.plan;
+          bExtra += item.extra;
+          bLogged++;
+          lastLoggedDate = item.date;
+        }
+      }
+      const firstDate = days[startIdx].date;
+      const lastDate = days[endIdx - 1].date;
+      displayDays.push({
+        date: lastDate,
+        rangeStart: firstDate,
+        rangeEnd: lastDate,
+        bucketDays: bLogged,
+        plan: bLogged ? bPlan / bLogged : 0,
+        extra: bLogged ? bExtra / bLogged : 0,
+        hasLogs: bLogged > 0,
+        isSel: containsSel,
+        rollingDate: lastLoggedDate
+      });
+    }
+  }
+
+  let maxDay = 0;
+  for (let i = 0; i < displayDays.length; i++) {
+    const tot = displayDays[i].plan + displayDays[i].extra;
+    if (tot > maxDay) maxDay = tot;
+  }
   const rawMax = Math.max(maxDay, targetKcal, 500);
   const yMax = Math.ceil((rawMax * 1.15) / 250) * 250;
 
@@ -601,64 +852,73 @@ export function renderCalorieReport({
     grid += `<text x="8" y="${y + 4}" font-size="10.5" fill="currentColor" opacity="0.65">${formatInt(val)}</text>`;
   }
 
-  const slotW = plotW / days.length;
-  const barW = Math.min(44, Math.max(4, slotW * 0.65));
-  const labelStep = days.length > 14 ? Math.max(2, Math.ceil((days.length - 1) / 5)) : 2;
-  const selIdx = days.findIndex(d => d.date === selYmd);
+  const slotW = plotW / displayDays.length;
+  const barW = Math.min(44, Math.max(2, slotW * 0.65));
+  const labelStep = displayDays.length > 14 ? Math.max(2, Math.ceil((displayDays.length - 1) / 5)) : 2;
+  const selIdx = displayDays.findIndex(d => (d.isSel !== undefined ? d.isSel : d.date === selYmd));
   const rollingPts = [];
   let staticLabels = "";
+  const rollByDate = new Map();
 
-  const bars = days.map((d, i) => {
-    const cx = leftX + slotW * i + slotW / 2;
-    const x = cx - barW / 2;
+  const bars = displayDays.map((d, i) => {
+    const cx = Number((leftX + slotW * i + slotW / 2).toFixed(1));
+    const x = Number((cx - barW / 2).toFixed(1));
+    const bw = Number(barW.toFixed(1));
     const total = d.plan + d.extra;
-    const planH = (d.plan / yMax) * plotH;
-    const extraH = (d.extra / yMax) * plotH;
-    const yPlan = bottomY - planH;
-    const yExtra = yPlan - extraH;
-    const isSel = d.date === selYmd;
+    const planH = Number(((d.plan / yMax) * plotH).toFixed(1));
+    const extraH = Number(((d.extra / yMax) * plotH).toFixed(1));
+    const yPlan = Number((bottomY - planH).toFixed(1));
+    const yExtra = Number((yPlan - extraH).toFixed(1));
+    const isSel = d.isSel !== undefined ? d.isSel : (d.date === selYmd);
     const dm = `${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`;
 
     let rollTxt = "";
     if (d.hasLogs) {
-      const winStart = addDaysYmd(d.date, -6);
-      const winVals = [];
-      byDate.forEach((entry, dt) => {
-        if (dt >= winStart && dt <= d.date) winVals.push(entry.plan + entry.extra);
-      });
-      const rollAvg = winVals.reduce((s, v) => s + v, 0) / Math.max(1, winVals.length);
-      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: Math.round(rollAvg), count: winVals.length });
-      if (winVals.length >= 2) {
-        rollTxt = ` · Moy. 7 j : ${formatInt(Math.round(rollAvg))} kcal`;
+      const rollDate = d.rollingDate || d.date;
+      const roll = rollingByDate.get(rollDate);
+      if (roll) {
+        const rollRounded = Math.round(roll.avg);
+        rollByDate.set(d.date, rollRounded);
+        rollingPts.push({ cx, y: Number(yFor(roll.avg).toFixed(1)), date: rollDate, val: rollRounded, count: roll.count });
+        if (roll.count >= 2) {
+          rollTxt = ` · Moy. 7 j : ${formatInt(rollRounded)} kcal`;
+        }
       }
     }
 
     const tip = d.hasLogs
-      ? `${d.date} · Apports caloriques : ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})${rollTxt}`
+      ? (d.rangeStart && d.rangeStart !== d.rangeEnd
+          ? `${d.rangeStart} → ${d.rangeEnd} (${d.bucketDays} j) · Moy. ${formatInt(total)} kcal/j (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})${rollTxt}`
+          : `${d.date} · Apports caloriques : ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})${rollTxt}`)
       : `${d.date} · Apports caloriques : aucun repas enregistré`;
-    const selBg = isSel ? `<rect x="${x - 3}" y="${topY - 6}" width="${barW + 6}" height="${plotH + 10}" rx="5" fill="currentColor" opacity="0.07" />` : "";
-    const focusBox = `<rect class="chart-focus-box" x="${x - 3}" y="${topY - 4}" width="${barW + 6}" height="${plotH + 8}" rx="5" fill="transparent" />`;
-    const rectPlan = d.plan > 0 ? `<rect x="${x}" y="${yPlan}" width="${barW}" height="${Math.max(1, planH)}" fill="var(--accent)" rx="${d.extra > 0 ? 0 : Math.min(4, barW / 3)}" />` : "";
-    const rectExtra = d.extra > 0 ? `<rect x="${x}" y="${yExtra}" width="${barW}" height="${Math.max(1, extraH)}" fill="var(--fat)" rx="${Math.min(4, barW / 3)}" />` : "";
+    const rx = Number(Math.min(4, barW / 3).toFixed(1));
+    const selBg = isSel ? `<rect x="${Number((x - 3).toFixed(1))}" y="${topY - 6}" width="${Number((barW + 6).toFixed(1))}" height="${plotH + 10}" rx="5" fill="currentColor" opacity="0.07" />` : "";
+    const fx = Number((x - 3).toFixed(1));
+    const fy = topY - 4;
+    const fw = Number((barW + 6).toFixed(1));
+    const fh = plotH + 8;
+    const focusBox = `<path class="chart-focus-box" d="M${fx} ${fy}h${fw}v${fh}h-${fw}Z" fill="transparent" />`;
+    const rectPlan = d.plan > 0 ? `<rect x="${x}" y="${yPlan}" width="${bw}" height="${Math.max(1, planH)}" fill="var(--accent)" rx="${d.extra > 0 ? 0 : rx}" />` : "";
+    const rectExtra = d.extra > 0 ? `<rect x="${x}" y="${yExtra}" width="${bw}" height="${Math.max(1, extraH)}" fill="var(--fat)" rx="${rx}" />` : "";
     const emptyTick = !d.hasLogs ? `<circle cx="${cx}" cy="${bottomY - 2}" r="1.8" fill="currentColor" opacity="0.22" />` : "";
 
-    const showKcalLbl = d.hasLogs && (days.length <= 7 || isSel);
+    const showKcalLbl = d.hasLogs && (displayDays.length <= 7 || isSel);
     const topLabelY = Math.max(26, yExtra - 5);
     const totalLbl = showKcalLbl
       ? `<text x="${cx}" y="${topLabelY}" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.85">${formatInt(total)}</text>`
       : "";
 
     let showDateLbl = false;
-    if (days.length <= 7) {
+    if (displayDays.length <= 7) {
       showDateLbl = true;
     } else if (isSel) {
       showDateLbl = true;
     } else {
       const nearSel = selIdx >= 0 && Math.abs(i - selIdx) === 1;
-      const beforeLast = i === days.length - 2;
+      const beforeLast = i === displayDays.length - 2;
       if (!nearSel && !beforeLast) {
-        if (days.length <= 14) showDateLbl = (i % 2 === 0 || i === days.length - 1);
-        else showDateLbl = (i === 0 || i === days.length - 1 || i % labelStep === 0);
+        if (displayDays.length <= 14) showDateLbl = (i % 2 === 0 || i === displayDays.length - 1);
+        else showDateLbl = (i === 0 || i === displayDays.length - 1 || i % labelStep === 0);
       }
     }
 
@@ -667,7 +927,7 @@ export function renderCalorieReport({
       : "";
     staticLabels += `${totalLbl}${dateLbl}`;
 
-    return `<g class="chart-point chart-day-point" role="graphics-symbol" tabindex="-1" data-chart-series="0" data-chart-index="${i}" data-chart-date="${escapeHtml(d.date)}" data-readout="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title>${selBg}${focusBox}${rectPlan}${rectExtra}${emptyTick}</g>`;
+    return `<g class="chart-point chart-day-point" role="graphics-symbol" tabindex="-1" data-chart-index="${i}" data-chart-date="${escapeHtml(d.date)}" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title>${selBg}${focusBox}${rectPlan}${rectExtra}${emptyTick}</g>`;
   }).join("");
 
   let trendSvg = "";
@@ -683,14 +943,44 @@ export function renderCalorieReport({
                   <text x="${rightX}" y="18" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--danger)">Cible ${formatInt(targetKcal)} kcal</text>`;
   }
 
-  svgEl.setAttribute(
-    "aria-label",
-    `Rapport graphique des apports caloriques : ${days.length} jours affichés, ${loggedDays.length} jours renseignés. Utilisez les flèches gauche et droite pour parcourir les jours.`
-  );
   svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}</g><g class="chart-points">${bars}</g><g aria-hidden="true" pointer-events="none">${staticLabels}${targetLine}${trendSvg}</g>`;
+
+  if (tableBodyEl) {
+    tableBodyEl.innerHTML = days.map(d => {
+      const total = d.plan + d.extra;
+      const rollEntry = rollingByDate.get(d.date);
+      const rollVal = rollEntry ? Math.round(rollEntry.avg) : rollByDate.get(d.date);
+      const dateCell = d.date === selYmd ? `<strong>${escapeHtml(d.date)}</strong>` : escapeHtml(d.date);
+      return `<tr>
+        <td class="nums">${dateCell}</td>
+        <td class="nums">${d.hasLogs ? formatInt(d.plan) : "—"}</td>
+        <td class="nums">${d.hasLogs ? formatInt(d.extra) : "—"}</td>
+        <td class="nums">${d.hasLogs ? `<strong>${formatInt(total)}</strong>` : "—"}</td>
+        <td class="nums">${rollVal !== undefined ? `${formatInt(rollVal)} kcal` : "—"}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  const periodLabel = range === "all"
+    ? `historique complet (${days.length} j)`
+    : `${days.length} jours`;
+  const dateRangeTxt = days.length === 1
+    ? `le ${days[0].date}`
+    : `du ${days[0].date} au ${days[days.length - 1].date}`;
+  const summaryParts = [
+    `Rapport graphique des apports caloriques sur ${periodLabel} (${loggedDays.length} j suivis, ${dateRangeTxt})`,
+    `moyenne ${formatInt(avgKcal)} kcal/j`
+  ];
+  if (targetKcal > 0) summaryParts.push(`cible ${formatInt(targetKcal)} kcal`);
+  if (rollingPts.length) {
+    summaryParts.push(`moyenne mobile 7 j : ${formatInt(rollingPts[rollingPts.length - 1].val)} kcal`);
+  }
+  summaryParts.push(`date sélectionnée ${selYmd} : ${formatInt(totalKcal)} kcal`);
+  svgEl.setAttribute("aria-label", `${summaryParts.join(", ")}. Utilisez les flèches gauche et droite pour parcourir les jours.`);
+
   syncChartController(svgEl, {
     readoutEl,
     defaultSeriesIdx: 0,
-    defaultPointIdx: selIdx >= 0 ? selIdx : Math.max(0, days.length - 1)
+    defaultPointIdx: selIdx >= 0 ? selIdx : Math.max(0, displayDays.length - 1)
   });
 }

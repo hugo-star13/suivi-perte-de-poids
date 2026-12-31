@@ -6,22 +6,30 @@ import {
   formatQty,
   formatMacrosBadge,
   getTodayYmd,
+  addDaysYmd,
   isValidCalendarDate,
   formatBackupDate,
   escapeHtml,
-  parseNullableNumber,
-  dedupeEntriesById
+  parseNullableNumber
 } from "./utils.js";
 import {
   DEFAULT_PROFILE,
+  MEAL_SLOTS,
+  MEAL_SLOT_ORDER,
+  normalizeMealSlot,
   META_PHASES,
   META_PHASE_ORDER,
   getActivePhase,
   validateProfile,
   validateMeasureEntry,
+  updateMealEntry,
+  updateMeasureEntry,
+  cloneMealEntry,
+  cloneMealsForDate,
   getMeasureLeanKg,
   getProfileLeanKg,
   getProfileMusclePct,
+  computeWeightTrendSummary,
   evaluatePhaseTimeline,
   computeTargets
 } from "./calculator.js";
@@ -66,12 +74,23 @@ import {
   loadLastBackupIso,
   loadDemoModeFlag,
   persistAllState,
+  persistStateKeys,
+  flushPendingIdbSync,
   hydrateFromIdbIfEmpty,
+  restoreFromIdbMirror,
   clearIdbMirror,
   requestPersistentStorage,
   buildBackupObject,
   validateBackupObject,
-  shouldRemindBackup
+  shouldRemindBackup,
+  MAX_BACKUP_BYTES,
+  getUtf8ByteLength,
+  hasQuarantinedKeys,
+  getQuarantinedEntries,
+  buildQuarantineExportObject,
+  clearQuarantinedKeys,
+  clearAllQuarantineStorageKeys,
+  resetQuarantineState
 } from "./storage.js";
 import {
   CHART_METRICS,
@@ -85,19 +104,33 @@ import { createDemoSnapshot } from "./demo.js";
 // ---------------------------------------------------------------------------
 // App State
 // ---------------------------------------------------------------------------
-let profile = loadInitialProfile();
-let dayType = loadInitialDayType();
-let metaPhase = loadInitialMetaPhase();
-let phaseStartedAt = loadInitialPhaseStartedAt();
-let rotationIdx = loadInitialRotationIdx();
-let meals = loadInitialMeals();
-let measures = loadInitialMeasures();
-let checkedSteps = loadInitialSteps();
-let savedFoods = loadInitialSavedFoods();
-let lastBackupIso = loadLastBackupIso();
-let isDemoMode = loadDemoModeFlag();
+let profile = { ...DEFAULT_PROFILE };
+let dayType = "avg";
+let metaPhase = "s1_s3";
+let phaseStartedAt = "";
+let rotationIdx = 0;
+let meals = [];
+let measures = [];
+let checkedSteps = {};
+let savedFoods = [];
+let lastBackupIso = "";
+let isDemoMode = false;
+
+const ALL_TABS = ["dash", "meta", "menu", "batch", "log", "measures", "backup"];
+let activeTab = "dash";
+const dirtyTabs = new Set(ALL_TABS);
+
+function markTabsDirty(...tabs) {
+  const list = tabs.length ? tabs : ALL_TABS;
+  list.forEach(t => dirtyTabs.add(t));
+}
+
+function markAllTabsDirty() {
+  ALL_TABS.forEach(t => dirtyTabs.add(t));
+}
 
 const selectedMetrics = new Set(["weight"]);
+let weightChartRange = "all";
 let calReportRange = "7d";
 let batchDetailsExpanded = true;
 const foodSearchCache = new Map();
@@ -109,6 +142,8 @@ let userInteractedOnStartup = false;
 let profileFormDirty = false;
 let lastKnownTodayYmd = getTodayYmd();
 let storageSyncTimer = null;
+let editingMealId = null;
+let editingMeasureId = null;
 
 function getStateSnapshot() {
   return {
@@ -126,21 +161,162 @@ function getStateSnapshot() {
   };
 }
 
-function persistState() {
-  persistAllState(getStateSnapshot());
+let persistSeq = 0;
+const storageHealth = {
+  localFailed: false,
+  failedKeys: [],
+  idbFailed: false
+};
+
+const STORAGE_KEY_LABELS = {
+  [STORAGE_KEYS.profile]: "Profil",
+  [STORAGE_KEYS.meals]: "Journal des repas",
+  [STORAGE_KEYS.measures]: "Mesures et pesées",
+  [STORAGE_KEYS.checkedSteps]: "Checklist batch",
+  [STORAGE_KEYS.savedFoods]: "Aliments favoris"
+};
+
+function formatStorageKeyLabels(keys) {
+  return Array.from(new Set(keys.map(k => STORAGE_KEY_LABELS[k] || k))).join(", ");
+}
+
+function renderStorageHealthBanners() {
+  const errBanner = document.getElementById("storageErrorBanner");
+  const errTxt = document.getElementById("storageErrorTxt");
+  if (errBanner && errTxt) {
+    const wasHidden = errBanner.classList.contains("hidden");
+    const hasErr = storageHealth.localFailed || storageHealth.idbFailed;
+    errBanner.classList.toggle("hidden", !hasErr);
+    if (storageHealth.localFailed && storageHealth.idbFailed) {
+      errTxt.innerHTML = "<strong>Enregistrement local et miroir interne impossibles :</strong> le stockage du navigateur est plein ou restreint. Vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.";
+    } else if (storageHealth.localFailed) {
+      errTxt.innerHTML = "<strong>Enregistrement local impossible :</strong> le stockage du navigateur est plein ou restreint. Vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.";
+    } else if (storageHealth.idbFailed) {
+      errTxt.innerHTML = "<strong>Miroir local indisponible :</strong> la copie de secours interne n'a pas pu être mise à jour. Exportez une sauvegarde JSON par précaution.";
+    }
+    if (wasHidden && hasErr && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }
+
+  const qBanner = document.getElementById("quarantineRecoveryBanner");
+  const qTxt = document.getElementById("quarantineRecoveryTxt");
+  if (qBanner && qTxt) {
+    const wasHidden = qBanner.classList.contains("hidden");
+    const entries = getQuarantinedEntries();
+    qBanner.classList.toggle("hidden", entries.length === 0);
+    if (entries.length > 0) {
+      const names = escapeHtml(formatStorageKeyLabels(entries.map(e => e.key)));
+      const storageNote = entries.some(e => !e.storedInLocal)
+        ? " Les données brutes sont conservées en mémoire car le stockage est plein."
+        : " Une copie brute a été mise en quarantaine.";
+      qTxt.innerHTML = `<strong>Données locales endommagées (${names}) :</strong> la sauvegarde automatique est mise en pause sur ces éléments pour éviter toute perte.${storageNote} Choisissez une action de récupération ci-dessous.`;
+      if (wasHidden && typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    }
+  }
+}
+
+function persistState(keys) {
+  const seq = ++persistSeq;
+  const health = (keys === undefined || keys === null)
+    ? persistAllState(getStateSnapshot())
+    : persistStateKeys(getStateSnapshot(), keys);
+  storageHealth.localFailed = !health.localStorageOk;
+  storageHealth.failedKeys = health.failedKeys;
+  renderStorageHealthBanners();
+  if (health.idbStatus === "pending" && health.idbPromise) {
+    health.idbPromise.then((idbOk) => {
+      if (seq !== persistSeq) return;
+      storageHealth.idbFailed = idbOk === false;
+      renderStorageHealthBanners();
+    });
+  } else if (health.idbStatus === "skipped") {
+    storageHealth.idbFailed = false;
+    renderStorageHealthBanners();
+  }
+  return health;
 }
 
 // ---------------------------------------------------------------------------
 // Toast & Clipboard
 // ---------------------------------------------------------------------------
 let toastTimer = null;
-function toast(msg) {
+let toastCleanupTimer = null;
+let activeToastAction = null;
+
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastCleanupTimer) {
+    clearTimeout(toastCleanupTimer);
+    toastCleanupTimer = null;
+  }
+  activeToastAction = null;
+  if (!el) return;
+  el.classList.remove("show", "has-action");
+  const btn = el.querySelector(".toast-action");
+  if (btn) btn.disabled = true;
+  toastCleanupTimer = setTimeout(() => {
+    toastCleanupTimer = null;
+    if (!el.classList.contains("show")) {
+      el.textContent = "";
+    }
+  }, 220);
+}
+
+function toast(msg, options = {}) {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = msg;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastCleanupTimer) {
+    clearTimeout(toastCleanupTimer);
+    toastCleanupTimer = null;
+  }
+  activeToastAction = null;
+  el.textContent = "";
+  const msgSpan = document.createElement("span");
+  msgSpan.className = "toast-msg";
+  msgSpan.textContent = msg;
+  el.appendChild(msgSpan);
+
+  const hasAction = Boolean(options && options.actionLabel && typeof options.onAction === "function");
+  if (hasAction) {
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "toast-action";
+    actionBtn.textContent = options.actionLabel;
+    const onAction = options.onAction;
+    activeToastAction = onAction;
+    actionBtn.addEventListener("click", () => {
+      if (activeToastAction !== onAction) return;
+      hideToast();
+      onAction();
+    });
+    actionBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        hideToast();
+      }
+    });
+    el.appendChild(actionBtn);
+    el.classList.add("has-action");
+  } else {
+    el.classList.remove("has-action");
+  }
+
   el.classList.add("show");
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  const duration = typeof options.durationMs === "number"
+    ? options.durationMs
+    : (hasAction ? 5000 : 2200);
+  toastTimer = setTimeout(hideToast, duration);
 }
 
 async function copyText(text, okMsg) {
@@ -302,6 +478,7 @@ document.getElementById("scannerModal").addEventListener("click", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     scannerController.stop(false);
+    flushPendingIdbSync();
     return;
   }
   const todayNow = getTodayYmd();
@@ -311,11 +488,14 @@ document.addEventListener("visibilitychange", () => {
     if (logDateEl && logDateEl.value === lastKnownTodayYmd) logDateEl.value = todayNow;
     if (mDateEl && mDateEl.value === lastKnownTodayYmd) mDateEl.value = todayNow;
     lastKnownTodayYmd = todayNow;
-    renderBrandAndDashboard();
-    renderMeals();
+    markTabsDirty("dash", "log");
+    renderActiveTab(false);
   }
 });
-window.addEventListener("pagehide", () => scannerController.stop(false));
+window.addEventListener("pagehide", () => {
+  scannerController.stop(false);
+  flushPendingIdbSync();
+});
 
 document.addEventListener("keydown", (e) => {
   const scannerModal = document.getElementById("scannerModal");
@@ -340,8 +520,24 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+let cachedMeasuresChrono = null;
+let cachedMeasuresRef = null;
+let cachedMeasuresLen = -1;
+
+function invalidateMeasuresCache() {
+  cachedMeasuresChrono = null;
+  cachedMeasuresRef = null;
+  cachedMeasuresLen = -1;
+}
+
 function getMeasuresChronological() {
-  return [...measures].sort((a, b) => a.date.localeCompare(b.date));
+  if (cachedMeasuresChrono !== null && cachedMeasuresRef === measures && cachedMeasuresLen === measures.length) {
+    return cachedMeasuresChrono;
+  }
+  cachedMeasuresChrono = [...measures].sort((a, b) => a.date.localeCompare(b.date));
+  cachedMeasuresRef = measures;
+  cachedMeasuresLen = measures.length;
+  return cachedMeasuresChrono;
 }
 
 function getSelectedLogDate() {
@@ -352,31 +548,6 @@ function getSelectedLogDate() {
 
 function getMealsForDate(ymd) {
   return meals.filter(m => (m.date || getTodayYmd()) === ymd);
-}
-
-function ensureMeasureIds() {
-  measures = dedupeEntriesById(measures.map(m => ({
-    id: m.id,
-    date: m.date,
-    weight: Number(m.weight),
-    fat: Number(m.fat || 0),
-    muscle: Number(m.muscle || 0),
-    lean: Number(m.lean || 0),
-    water: Number(m.water || 0)
-  })), "m");
-}
-
-function ensureMealIds() {
-  meals = dedupeEntriesById(meals.map(m => ({
-    id: m.id,
-    date: (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd(),
-    name: String(m.name || "").trim(),
-    kcal: Number(m.kcal || 0),
-    p: Math.max(0, Number(m.p || 0)),
-    l: Math.max(0, Number(m.l || 0)),
-    g: Math.max(0, Number(m.g || 0)),
-    source: m.source === "plan" ? "plan" : "extra"
-  })), "ml");
 }
 
 // ---------------------------------------------------------------------------
@@ -396,29 +567,21 @@ function loadDemoData() {
   rotationIdx = snap.rotationIdx;
   meals = snap.meals;
   measures = snap.measures;
+  invalidateMeasuresCache();
   checkedSteps = snap.checkedSteps;
   savedFoods = snap.savedFoods;
   lastBackupIso = "";
   isDemoMode = true;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  const saved = persistState();
   closeWelcomeModal(false);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
   switchTab("dash");
   const clearBtn = document.getElementById("clearDemoBtn");
   if (clearBtn) clearBtn.focus();
-  toast("Données de démonstration fictives chargées");
+  if (saved.ok) toast("Données de démonstration fictives chargées");
 }
 
 function clearDemoData(confirmNeeded = true) {
@@ -432,25 +595,18 @@ function clearDemoData(confirmNeeded = true) {
   rotationIdx = 0;
   meals = [];
   measures = [];
+  invalidateMeasuresCache();
   checkedSteps = {};
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
-  toast("Données de démonstration effacées");
+  const saved = persistState();
+  markAllTabsDirty();
+  renderActiveTab(true);
+  if (saved.ok) toast("Données de démonstration effacées");
 }
 
 // ---------------------------------------------------------------------------
@@ -472,22 +628,24 @@ function snoozePhaseSuggestion(curPhase, nextPhase) {
   }));
 }
 
-function renderPhaseTimelineAndSuggestion() {
+function renderPhaseTimelineAndSuggestion(includeMeta = false) {
   const dashBanner = document.getElementById("phaseSuggestionBanner");
   const dashTxt = document.getElementById("phaseSuggestionTxt");
   const dashApplyBtn = document.getElementById("applyPhaseSuggestionBtn");
   const dashDismissBtn = document.getElementById("dismissPhaseSuggestionBtn");
-  const metaTxt = document.getElementById("phaseTimelineTxt");
-  const metaBox = document.getElementById("metaPhaseSuggestionBox");
-  const metaBoxTxt = document.getElementById("metaPhaseSuggestionTxt");
-  const metaApplyBtn = document.getElementById("metaApplyPhaseBtn");
-  const startInput = document.getElementById("phaseStartDateInput");
+  const updateMeta = includeMeta || activeTab === "meta";
+  const metaTxt = updateMeta ? document.getElementById("phaseTimelineTxt") : null;
+  const metaBox = updateMeta ? document.getElementById("metaPhaseSuggestionBox") : null;
+  const metaBoxTxt = updateMeta ? document.getElementById("metaPhaseSuggestionTxt") : null;
+  const metaApplyBtn = updateMeta ? document.getElementById("metaApplyPhaseBtn") : null;
+  const startInput = updateMeta ? document.getElementById("phaseStartDateInput") : null;
 
   const info = evaluatePhaseTimeline({
     profile,
     metaPhase,
     phaseStartedAt,
-    measures,
+    measures: getMeasuresChronological(),
+    measuresSorted: true,
     todayYmd: getTodayYmd()
   });
 
@@ -567,9 +725,23 @@ function renderMealsProgressOnly(activeTarget) {
   const todayYmd = getTodayYmd();
   const todayMeals = getMealsForDate(todayYmd);
   const todayKcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
+  const label = dayType === "train" ? "Training" : dayType === "off" ? "Off" : "Jour moyen";
+
+  if (!activeTarget) {
+    document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
+    document.getElementById("dashTodayBar").style.width = "0%";
+  } else {
+    const targetKcal = activeTarget.kcal;
+    const todayPct = targetKcal > 0 ? Math.min(100, (todayKcal / targetKcal) * 100) : 0;
+    document.getElementById("dashTodayTxt").textContent =
+      `${formatInt(todayKcal)} / ${formatInt(targetKcal)} kcal enregistrées (${label})`;
+    document.getElementById("dashTodayBar").style.width = todayPct + "%";
+  }
+
+  if (activeTab !== "log") return;
 
   const selYmd = getSelectedLogDate();
-  const selMeals = getMealsForDate(selYmd);
+  const selMeals = selYmd === todayYmd ? todayMeals : getMealsForDate(selYmd);
   const selKcal = selMeals.reduce((s, m) => s + m.kcal, 0);
   const selP = selMeals.reduce((s, m) => s + (m.p || 0), 0);
   const selL = selMeals.reduce((s, m) => s + (m.l || 0), 0);
@@ -578,26 +750,39 @@ function renderMealsProgressOnly(activeTarget) {
   if (!activeTarget) {
     document.getElementById("kcalSummary").textContent = `${formatInt(selKcal)} kcal · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G (profil non configuré)`;
     document.getElementById("kcalBar").style.width = "0%";
-    document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
-    document.getElementById("dashTodayBar").style.width = "0%";
     return;
   }
   const targetKcal = activeTarget.kcal;
   const selPct = targetKcal > 0 ? Math.min(100, (selKcal / targetKcal) * 100) : 0;
-  const todayPct = targetKcal > 0 ? Math.min(100, (todayKcal / targetKcal) * 100) : 0;
-  const label = dayType === "train" ? "Training" : dayType === "off" ? "Off" : "Jour moyen";
   document.getElementById("kcalSummary").textContent =
     `${formatInt(selKcal)} / ${formatInt(targetKcal)} kcal (${label}) · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G`;
   document.getElementById("kcalBar").style.width = selPct + "%";
-  document.getElementById("dashTodayTxt").textContent =
-    `${formatInt(todayKcal)} / ${formatInt(targetKcal)} kcal enregistrées (${label})`;
-  document.getElementById("dashTodayBar").style.width = todayPct + "%";
+}
+
+function renderShellAndBanners(calc = computeTargets(profile, metaPhase)) {
+  const brandSub = document.getElementById("brandProfileSub");
+  renderBanners(calc);
+  if (!calc) {
+    brandSub.textContent = "Profil non configuré";
+    document.getElementById("topbarMacroSub").textContent = "Aucune donnée chargée";
+    return null;
+  }
+  const activeTarget = calc[dayType] || calc.avg;
+  if (profile.configured) {
+    const series = getMeasuresChronological();
+    const currentWeight = series.length ? series[series.length - 1].weight : profile.weightKg;
+    brandSub.textContent = `${isDemoMode ? "DÉMO · " : ""}${formatDec(profile.heightCm / 100, 2)} m · ${formatDec(currentWeight, 1)} → ${formatDec(profile.targetWeightKg, 1)} kg`;
+  } else {
+    brandSub.textContent = "Profil non configuré";
+  }
+  document.getElementById("topbarMacroSub").textContent =
+    `${formatInt(activeTarget.kcal)} kcal · ${activeTarget.p}P / ${activeTarget.l}L / ${activeTarget.g}G`;
+  return activeTarget;
 }
 
 function renderBrandAndDashboard() {
   const calc = computeTargets(profile, metaPhase);
-  const brandSub = document.getElementById("brandProfileSub");
-  renderBanners(calc);
+  const activeTarget = renderShellAndBanners(calc);
 
   document.getElementById("pillAvg").textContent = "Jour moyen";
   document.getElementById("pillTrain").textContent = `Training (${profile.trainDays}×/sem)`;
@@ -608,9 +793,7 @@ function renderBrandAndDashboard() {
     p.setAttribute("aria-pressed", String(isActive));
   });
 
-  if (!calc) {
-    brandSub.textContent = "Profil non configuré";
-    document.getElementById("topbarMacroSub").textContent = "Aucune donnée chargée";
+  if (!activeTarget) {
     document.getElementById("kpiKcal").textContent = "—";
     document.getElementById("kpiSub").textContent = "Chargez une sauvegarde ou configurez votre profil";
     document.getElementById("kpiP").textContent = "—";
@@ -622,18 +805,6 @@ function renderBrandAndDashboard() {
     renderMealsProgressOnly(null);
     return;
   }
-
-  const activeTarget = calc[dayType] || calc.avg;
-  if (profile.configured) {
-    const series = getMeasuresChronological();
-    const currentWeight = series.length ? series[series.length - 1].weight : profile.weightKg;
-    brandSub.textContent = `${isDemoMode ? "DÉMO · " : ""}${formatDec(profile.heightCm / 100, 2)} m · ${formatDec(currentWeight, 1)} → ${formatDec(profile.targetWeightKg, 1)} kg`;
-  } else {
-    brandSub.textContent = "Profil non configuré";
-  }
-
-  document.getElementById("topbarMacroSub").textContent =
-    `${formatInt(activeTarget.kcal)} kcal · ${activeTarget.p}P / ${activeTarget.l}L / ${activeTarget.g}G`;
 
   document.getElementById("kpiKcal").textContent = `${formatInt(activeTarget.kcal)} kcal`;
   document.getElementById("kpiSub").textContent = activeTarget.sub;
@@ -657,12 +828,10 @@ const PROFILE_FIELD_IDS = [
   "pProtPerKg", "pFatPerKg"
 ];
 
+let lastProfileErrorText = "";
+
 function clearProfileFormError() {
   const errEl = document.getElementById("profileFormError");
-  if (errEl) {
-    errEl.textContent = "";
-    errEl.classList.add("hidden");
-  }
   PROFILE_FIELD_IDS.forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -671,41 +840,58 @@ function clearProfileFormError() {
       el.removeAttribute("aria-describedby");
     }
   });
+  if (errEl) {
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+  }
+  lastProfileErrorText = "";
 }
 
-function setProfileFormError(err, { focusField = false } = {}) {
-  clearProfileFormError();
+function showProfileFormError(err, forceAnnounce = false, focusField = false) {
   const errEl = document.getElementById("profileFormError");
-  if (errEl) {
-    errEl.textContent = err?.message || String(err);
-    errEl.classList.remove("hidden");
-  }
-  if (err && err.fieldId) {
-    const fieldEl = document.getElementById(err.fieldId);
-    if (fieldEl) {
-      fieldEl.setAttribute("aria-invalid", "true");
-      fieldEl.setAttribute("aria-describedby", "profileFormError");
-      if (focusField && typeof fieldEl.focus === "function") {
-        fieldEl.focus();
+  const message = err && err.message ? String(err.message) : "Profil invalide.";
+  const fieldId = err && err.fieldId ? err.fieldId : null;
+
+  PROFILE_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === fieldId) {
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", "profileFormError");
+    } else {
+      el.removeAttribute("aria-invalid");
+      if (el.getAttribute("aria-describedby") === "profileFormError") {
+        el.removeAttribute("aria-describedby");
       }
+    }
+  });
+
+  if (errEl) {
+    const wasHidden = errEl.classList.contains("hidden");
+    if (forceAnnounce || wasHidden || message !== lastProfileErrorText) {
+      errEl.textContent = message;
+      errEl.classList.remove("hidden");
+      lastProfileErrorText = message;
+    }
+  }
+
+  if (focusField && fieldId) {
+    const fieldEl = document.getElementById(fieldId);
+    if (fieldEl && typeof fieldEl.focus === "function") {
+      fieldEl.focus();
     }
   }
 }
 
-function restoreFocusAfterDelete({ container, itemSelector, deletedIndex, fallbackSelector }) {
-  if (!container) return;
-  const remaining = Array.from(container.querySelectorAll(itemSelector));
+function restoreFocusAfterDelete(containerEl, itemSelector, deletedIndex, fallbackId) {
+  const remaining = containerEl ? Array.from(containerEl.querySelectorAll(itemSelector)) : [];
   if (remaining.length > 0) {
     const targetIdx = Math.min(Math.max(0, deletedIndex), remaining.length - 1);
     remaining[targetIdx].focus();
     return;
   }
-  const fallback = typeof fallbackSelector === "string"
-    ? document.querySelector(fallbackSelector)
-    : fallbackSelector;
-  if (fallback && typeof fallback.focus === "function") {
-    fallback.focus();
-  }
+  const fallback = fallbackId ? document.getElementById(fallbackId) : null;
+  if (fallback) fallback.focus();
 }
 
 function fillProfileForm(prof) {
@@ -810,7 +996,7 @@ function renderCalculatorPreview(prof) {
   const activeBadge = (id) => metaPhase === id ? ' <span class="recipe-badge accent">Actif</span>' : "";
 
   document.getElementById("metaPlanBody").innerHTML = `
-    <tr${rowCls("s1_s3")}><td><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</td><td class="nums">${formatInt(baseAvg)} kcal/j</td><td>Départ</td><td>Filtrer les variations d'eau initiales, moyenne glissante 14 j</td></tr>
+    <tr${rowCls("s1_s3")}><td><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</td><td class="nums">${formatInt(baseAvg)} kcal/j</td><td>Départ</td><td>Filtrer les variations d'eau initiales, tendance lissée (EWMA) 14 j</td></tr>
     <tr${rowCls("plateau1")}><td><strong>Plateau 1</strong>${activeBadge("plateau1")}</td><td class="nums">-150 à -200 kcal/j (≈ ${formatInt(plateau1Kcal)} kcal)</td><td>14–21 j sans baisse moyenne</td><td>Prélever sur glucides/lipides, garder ${calc.p} g P intouchables</td></tr>
     <tr${rowCls("plateau2")}><td><strong>Plateau 2 (Plancher)</strong>${activeBadge("plateau2")}</td><td class="nums">-150 kcal max</td><td>Vers mi-parcours (~${formatDec(midWeight, 1)} kg)</td><td>Plancher estimé ~${formatInt(floorLow)}–${formatInt(floorHigh)} kcal/j</td></tr>
     <tr${rowCls("diet_break")}><td><strong>Diet break (S8–S10)</strong>${activeBadge("diet_break")}</td><td class="nums">${formatInt(breakLow)}–${formatInt(breakHigh)} kcal/j</td><td>Fatigue / chute du NEAT ou des perfs</td><td>7–14 j à maintenance</td></tr>
@@ -831,7 +1017,7 @@ function updateLiveCalculatorPreview(isUserInput = false) {
     clearProfileFormError();
     renderCalculatorPreview(candidate);
   } catch (err) {
-    setProfileFormError(err, { focusField: false });
+    showProfileFormError(err, false, false);
   }
 }
 
@@ -866,6 +1052,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       }
       meals = [];
       measures = [];
+      invalidateMeasuresCache();
       checkedSteps = {};
       savedFoods = [];
       lastBackupIso = "";
@@ -878,7 +1065,8 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       nextProfile.startDate = getTodayYmd();
       document.getElementById("pStartDate").value = nextProfile.startDate;
     }
-    if (!phaseStartedAt || clearedDemo) {
+    const phaseStartedChanged = !phaseStartedAt || clearedDemo;
+    if (phaseStartedChanged) {
       phaseStartedAt = nextProfile.startDate;
     }
     userInteractedOnStartup = true;
@@ -886,22 +1074,18 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     profile = nextProfile;
     clearProfileFormError();
     closeWelcomeModal(false);
-    persistState();
-    renderBrandAndDashboard();
-    renderCalculatorPreview(profile);
+    const saved = clearedDemo
+      ? persistState()
+      : persistState(phaseStartedChanged ? ["profile", "phaseStartedAt"] : ["profile"]);
     if (clearedDemo) {
-      renderMenu();
-      renderQuickMealSelect();
-      renderSavedFoods();
-      renderMeasuresTable();
-      renderBackupMeta();
+      markAllTabsDirty();
+    } else {
+      markTabsDirty("dash", "meta", "log", "measures");
     }
-    renderMeals();
-    renderMeasureSummary();
-    renderChart();
-    toast("Profil enregistré et appliqué");
+    renderActiveTab(true);
+    if (saved.ok) toast("Profil enregistré et appliqué");
   } catch (err) {
-    setProfileFormError(err, { focusField: true });
+    showProfileFormError(err, true, true);
     toast(err.message);
   }
 });
@@ -915,6 +1099,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     }
     meals = [];
     measures = [];
+    invalidateMeasuresCache();
     checkedSteps = {};
     savedFoods = [];
     lastBackupIso = "";
@@ -925,21 +1110,16 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   phaseStartedAt = "";
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
-  fillProfileForm(profile);
-  persistState();
-  renderBrandAndDashboard();
-  renderCalculatorPreview(profile);
+  const saved = clearedDemo
+    ? persistState()
+    : persistState(["profile", "phaseStartedAt"]);
   if (clearedDemo) {
-    renderMenu();
-    renderQuickMealSelect();
-    renderSavedFoods();
-    renderMeasuresTable();
-    renderBackupMeta();
+    markAllTabsDirty();
+  } else {
+    markTabsDirty("dash", "meta", "log", "measures");
   }
-  renderMeals();
-  renderMeasureSummary();
-  renderChart();
-  toast("Profil réinitialisé");
+  renderActiveTab(true);
+  if (saved.ok) toast("Profil réinitialisé");
 });
 
 // ---------------------------------------------------------------------------
@@ -961,9 +1141,51 @@ function renderBackupMeta() {
   }
 }
 
+function renderTab(id) {
+  if (id === "dash") {
+    renderBrandAndDashboard();
+  } else if (id === "meta") {
+    syncPhasePills("meta");
+    renderPhaseTimelineAndSuggestion(true);
+    if (!profileFormDirty) {
+      fillProfileForm(profile);
+      renderCalculatorPreview(profile);
+    } else {
+      updateLiveCalculatorPreview(false);
+    }
+  } else if (id === "menu") {
+    renderMenuTab();
+  } else if (id === "batch") {
+    renderBatchTab();
+  } else if (id === "log") {
+    syncCalRangePills();
+    renderQuickMealSelect();
+    renderSavedFoods();
+    renderMeals();
+  } else if (id === "measures") {
+    syncChartMetricPills();
+    syncWeightRangePills();
+    renderMeasuresTable();
+    renderChart();
+  } else if (id === "backup") {
+    renderBackupMeta();
+  }
+  dirtyTabs.delete(id);
+}
+
+function renderActiveTab(force = false) {
+  if (force || dirtyTabs.has(activeTab)) {
+    renderTab(activeTab);
+  }
+  if (activeTab !== "dash") {
+    renderShellAndBanners();
+  }
+}
+
 function switchTab(id, isUserNav = true) {
   if (isUserNav) userInteractedOnStartup = true;
   if (id !== "log") scannerController.stop(false);
+  activeTab = id;
   document.querySelectorAll("section.tab").forEach(s => s.classList.remove("active"));
   document.getElementById("tab-" + id).classList.add("active");
   document.querySelectorAll("[data-tab]").forEach(b => {
@@ -972,13 +1194,8 @@ function switchTab(id, isUserNav = true) {
     if (isActive) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
-  if (id === "measures") renderChart();
-  if (id === "backup") renderBackupMeta();
-  if (id === "meta") updateLiveCalculatorPreview(false);
-  if (id === "log") {
-    renderQuickMealSelect();
-    renderSavedFoods();
-    renderMeals();
+  if (dirtyTabs.has(id)) {
+    renderTab(id);
   }
 }
 
@@ -1014,18 +1231,25 @@ document.getElementById("welcomeDismissBtn").addEventListener("click", () => clo
 document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
   p.addEventListener("click", () => {
     dayType = p.dataset.type;
-    persistState();
-    renderBrandAndDashboard();
-    renderCalorieReport();
+    persistState(["dayType"]);
+    markTabsDirty("dash", "log");
+    renderActiveTab(true);
   });
 });
 
 // ---------------------------------------------------------------------------
 // Phases, Menu & Batch Cooking
 // ---------------------------------------------------------------------------
-function syncPhasePills() {
+function syncPhasePills(scope = null) {
   const phase = getActivePhase(metaPhase);
-  ["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
+  const targets = scope === "meta"
+    ? ["metaPhasePills"]
+    : scope === "menu"
+      ? ["menuPhasePills"]
+      : scope === "batch"
+        ? ["batchPhasePills"]
+        : ["metaPhasePills", "menuPhasePills", "batchPhasePills"];
+  targets.forEach(cid => {
     const container = document.getElementById(cid);
     if (!container) return;
     if (!container.children.length) {
@@ -1040,27 +1264,28 @@ function syncPhasePills() {
       btn.setAttribute("aria-pressed", String(isActive));
     });
   });
-  const menuHint = document.getElementById("menuPhaseHint");
-  const batchHint = document.getElementById("batchPhaseHint");
-  if (menuHint) menuHint.textContent = phase.desc;
-  if (batchHint) batchHint.textContent = phase.desc;
+  if (!scope || scope === "menu") {
+    const menuHint = document.getElementById("menuPhaseHint");
+    if (menuHint) menuHint.textContent = phase.desc;
+  }
+  if (!scope || scope === "batch") {
+    const batchHint = document.getElementById("batchPhaseHint");
+    if (batchHint) batchHint.textContent = phase.desc;
+  }
 }
 
 function setMetaPhase(phaseId) {
   if (!META_PHASES[phaseId]) return;
-  if (phaseId !== metaPhase) {
+  const phaseChanged = phaseId !== metaPhase;
+  if (phaseChanged) {
     phaseStartedAt = getTodayYmd();
     safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   }
   metaPhase = phaseId;
-  persistState();
-  syncPhasePills();
-  renderBrandAndDashboard();
-  updateLiveCalculatorPreview();
-  renderMenu();
-  renderQuickMealSelect();
-  renderMeals();
-  toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
+  const saved = persistState(phaseChanged ? ["metaPhase", "phaseStartedAt"] : ["metaPhase"]);
+  markTabsDirty("dash", "meta", "menu", "batch", "log");
+  renderActiveTab(true);
+  if (saved.ok) toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
 }
 
 document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", (e) => {
@@ -1086,9 +1311,10 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   if (!isValidCalendarDate(val)) return;
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
-  renderPhaseTimelineAndSuggestion();
-  toast("Date de début de phase mise à jour");
+  const saved = persistState(["phaseStartedAt"]);
+  renderPhaseTimelineAndSuggestion(true);
+  markTabsDirty("dash");
+  if (saved.ok) toast("Date de début de phase mise à jour");
 });
 
 ["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
@@ -1395,10 +1621,16 @@ function renderBatchChecklist(rot) {
   updateBatchProgressOnly();
 }
 
-function renderMenu() {
+function renderMenuTab() {
+  syncPhasePills("menu");
   const rot = getActiveMenuRotation(rotationIdx);
   renderMenuCards(rot);
   renderCoursesJson(rot);
+}
+
+function renderBatchTab() {
+  syncPhasePills("batch");
+  const rot = getActiveMenuRotation(rotationIdx);
   renderBatchChecklist(rot);
 }
 
@@ -1412,13 +1644,13 @@ document.getElementById("batchChecklist").addEventListener("change", (e) => {
   const id = e.target.dataset.stepId;
   if (!id) return;
   checkedSteps[id] = Boolean(e.target.checked);
-  persistState();
+  persistState(["checkedSteps"]);
   updateBatchProgressOnly();
 });
 
 document.getElementById("resetBatchBtn").addEventListener("click", () => {
   checkedSteps = {};
-  persistState();
+  persistState(["checkedSteps"]);
   document.querySelectorAll('#batchChecklist input[type="checkbox"][data-step-id]').forEach(input => {
     input.checked = false;
   });
@@ -1426,10 +1658,10 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 });
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
-  persistState();
-  renderMenu();
-  renderQuickMealSelect();
-  toast("Nouvelle rotation générée");
+  const saved = persistState(["rotationIdx"]);
+  markTabsDirty("menu", "batch", "log");
+  renderActiveTab(true);
+  if (saved.ok) toast("Nouvelle rotation générée");
 });
 document.getElementById("copyJsonBtn").addEventListener("click", () => {
   copyText(document.getElementById("jsonBox").value, "JSON copié pour Google Keep Notes");
@@ -1441,27 +1673,31 @@ document.getElementById("copyJsonBtn").addEventListener("click", () => {
 function resolveWeeklyMealOption(value) {
   if (!value || typeof value !== "string") return null;
   const rot = getActiveMenuRotation(rotationIdx);
-  if (value === "rot:bf") return { label: `Petit-déj — ${rot.breakfast.name}`, recipe: rot.breakfast };
-  if (value === "rot:a:lunch") return { label: `Lot A Déjeuner — ${rot.ordered[0].lunch.title}`, recipe: rot.ordered[0].lunch };
-  if (value === "rot:a:dinner") return { label: `Lot A Dîner — ${rot.ordered[0].dinner.title}`, recipe: rot.ordered[0].dinner };
-  if (value === "rot:b:lunch") return { label: `Lot B Déjeuner — ${rot.ordered[1].lunch.title}`, recipe: rot.ordered[1].lunch };
-  if (value === "rot:b:dinner") return { label: `Lot B Dîner — ${rot.ordered[1].dinner.title}`, recipe: rot.ordered[1].dinner };
-  if (value === "rot:sn") return { label: `Collation — ${rot.snack.name}`, recipe: rot.snack };
+  if (value === "rot:bf") return { label: `Petit-déj — ${rot.breakfast.name}`, recipe: rot.breakfast, slot: "petit_dej" };
+  if (value === "rot:a:lunch") return { label: `Lot A Déjeuner — ${rot.ordered[0].lunch.title}`, recipe: rot.ordered[0].lunch, slot: "dejeuner" };
+  if (value === "rot:a:dinner") return { label: `Lot A Dîner — ${rot.ordered[0].dinner.title}`, recipe: rot.ordered[0].dinner, slot: "diner" };
+  if (value === "rot:b:lunch") return { label: `Lot B Déjeuner — ${rot.ordered[1].lunch.title}`, recipe: rot.ordered[1].lunch, slot: "dejeuner" };
+  if (value === "rot:b:dinner") return { label: `Lot B Dîner — ${rot.ordered[1].dinner.title}`, recipe: rot.ordered[1].dinner, slot: "diner" };
+  if (value === "rot:sn") return { label: `Collation — ${rot.snack.name}`, recipe: rot.snack, slot: "collation" };
   const parts = value.split(":");
   if (parts[0] === "all" && parts[1] === "batch") {
     const bi = Number(parts[2]);
-    const slot = parts[3] === "dinner" ? "dinner" : "lunch";
+    const slotKey = parts[3] === "dinner" ? "dinner" : "lunch";
     const batch = mainBatches[bi];
     if (!batch) return null;
-    return { label: `${slot === "lunch" ? "Déjeuner" : "Dîner"} — ${batch[slot].title}`, recipe: batch[slot] };
+    return {
+      label: `${slotKey === "lunch" ? "Déjeuner" : "Dîner"} — ${batch[slotKey].title}`,
+      recipe: batch[slotKey],
+      slot: slotKey === "lunch" ? "dejeuner" : "diner"
+    };
   }
   if (parts[0] === "all" && parts[1] === "bf") {
     const r = breakfastRotations[Number(parts[2])];
-    return r ? { label: `Petit-déj — ${r.name}`, recipe: r } : null;
+    return r ? { label: `Petit-déj — ${r.name}`, recipe: r, slot: "petit_dej" } : null;
   }
   if (parts[0] === "all" && parts[1] === "sn") {
     const r = snackRotations[Number(parts[2])];
-    return r ? { label: `Collation — ${r.name}`, recipe: r } : null;
+    return r ? { label: `Collation — ${r.name}`, recipe: r, slot: "collation" } : null;
   }
   return null;
 }
@@ -1551,11 +1787,13 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     p: Math.min(500, Math.max(0, Math.round(m.p * mult))),
     l: Math.min(500, Math.max(0, Math.round(m.l * mult))),
     g: Math.min(1500, Math.max(0, Math.round(m.g * mult))),
-    source: "plan"
+    source: "plan",
+    slot: normalizeMealSlot(resolved.slot)
   });
-  persistState();
+  const saved = persistState(["meals"]);
+  markTabsDirty("dash");
   renderMeals();
-  toast("Repas du plan ajouté au journal");
+  if (saved.ok) toast("Repas du plan ajouté au journal");
 });
 
 function syncCalRangePills() {
@@ -1585,6 +1823,7 @@ function renderCalorieReport() {
     legendEl: document.getElementById("calorieChartLegend"),
     svgEl: document.getElementById("calorieChart"),
     readoutEl: document.getElementById("calorieChartReadout"),
+    tableBodyEl: document.getElementById("calorieChartTableBody"),
     meals,
     profile,
     dayType,
@@ -1594,50 +1833,239 @@ function renderCalorieReport() {
   });
 }
 
+function buildSlotOptionsHtml(selectedSlot = "") {
+  const norm = normalizeMealSlot(selectedSlot);
+  return `<option value=""${norm === "" ? " selected" : ""}>Non classé</option>` +
+    MEAL_SLOT_ORDER.map(id => `<option value="${id}"${norm === id ? " selected" : ""}>${escapeHtml(MEAL_SLOTS[id].label)}</option>`).join("");
+}
+
+function renderMealRowHtml(m) {
+  if (editingMealId === m.id) {
+    return `<tr class="inline-edit-row" data-edit-meal-row="${escapeHtml(m.id)}">
+      <td colspan="4">
+        <div class="inline-edit-grid">
+          <div class="inline-edit-field wide">
+            <label>Nom du repas</label>
+            <input type="text" data-meal-field="name" value="${escapeHtml(m.name)}" aria-label="Nom du repas" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Créneau</label>
+            <select data-meal-field="slot" aria-label="Créneau repas">${buildSlotOptionsHtml(m.slot)}</select>
+          </div>
+          <div class="inline-edit-field">
+            <label>Kcal</label>
+            <input type="number" min="0" max="10000" step="1" data-meal-field="kcal" value="${escapeHtml(Math.round(m.kcal))}" aria-label="Calories" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Prot. (g)</label>
+            <input type="number" min="0" max="500" step="0.1" data-meal-field="p" value="${escapeHtml(m.p || 0)}" aria-label="Protéines" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Lip. (g)</label>
+            <input type="number" min="0" max="500" step="0.1" data-meal-field="l" value="${escapeHtml(m.l || 0)}" aria-label="Lipides" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Gluc. (g)</label>
+            <input type="number" min="0" max="1500" step="0.1" data-meal-field="g" value="${escapeHtml(m.g || 0)}" aria-label="Glucides" />
+          </div>
+        </div>
+        <div class="inline-edit-actions">
+          <button class="secondary" type="button" data-cancel-meal="${escapeHtml(m.id)}">Annuler</button>
+          <button class="action" type="button" data-save-meal="${escapeHtml(m.id)}">Enregistrer</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+  const tagCls = m.source === "plan" ? "plan" : "extra";
+  const tagLbl = m.source === "plan" ? "Plan" : "Hors repas";
+  return `<tr>
+    <td>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></td>
+    <td class="nums">${formatInt(m.kcal)}</td>
+    <td class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
+    <td>
+      <div class="row-actions">
+        <button class="row-btn" type="button" data-edit-meal="${escapeHtml(m.id)}" aria-label="Modifier le repas" title="Modifier">✎</button>
+        <button class="row-btn" type="button" data-dup-meal="${escapeHtml(m.id)}" aria-label="Dupliquer le repas" title="Dupliquer">⧉</button>
+        <button class="del-btn" type="button" data-del-meal="${escapeHtml(m.id)}" aria-label="Supprimer le repas" title="Supprimer">✕</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
 function renderMeals() {
-  ensureMealIds();
   const calc = computeTargets(profile, metaPhase);
   renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null);
   const selYmd = getSelectedLogDate();
   const dayMeals = getMealsForDate(selYmd);
+  if (editingMealId && !dayMeals.some(m => m.id === editingMealId)) {
+    editingMealId = null;
+  }
   if (!dayMeals.length) {
     document.getElementById("mealList").innerHTML =
       `<tr><td colspan="4" class="muted" style="text-align:center;padding:16px;">Aucun repas enregistré pour le ${escapeHtml(selYmd)}.</td></tr>`;
   } else {
-    document.getElementById("mealList").innerHTML = dayMeals.map(m => {
-      const tagCls = m.source === "plan" ? "plan" : "extra";
-      const tagLbl = m.source === "plan" ? "Plan" : "Hors repas";
-      return `<tr>
-        <td>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></td>
-        <td class="nums">${formatInt(m.kcal)}</td>
-        <td class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
-        <td><button class="del-btn" type="button" data-del-meal="${escapeHtml(m.id)}" aria-label="Supprimer le repas">✕</button></td>
-      </tr>`;
-    }).join("");
+    const groups = [...MEAL_SLOT_ORDER, ""];
+    const rowsHtml = [];
+    groups.forEach(slotKey => {
+      const slotMeals = dayMeals.filter(m => normalizeMealSlot(m.slot) === slotKey);
+      if (!slotMeals.length) return;
+      const slotLabel = slotKey ? MEAL_SLOTS[slotKey].label : "Non classé";
+      const subKcal = slotMeals.reduce((s, x) => s + (x.kcal || 0), 0);
+      const subP = slotMeals.reduce((s, x) => s + (x.p || 0), 0);
+      const subL = slotMeals.reduce((s, x) => s + (x.l || 0), 0);
+      const subG = slotMeals.reduce((s, x) => s + (x.g || 0), 0);
+      rowsHtml.push(`<tr class="meal-slot-header" data-slot-group="${escapeHtml(slotKey || "unassigned")}">
+        <td colspan="4">
+          <div class="meal-slot-header-inner">
+            <span>${escapeHtml(slotLabel)}</span>
+            <span class="nums">${formatInt(subKcal)} kcal · ${Math.round(subP)}P / ${Math.round(subL)}L / ${Math.round(subG)}G</span>
+          </div>
+        </td>
+      </tr>`);
+      slotMeals.forEach(m => rowsHtml.push(renderMealRowHtml(m)));
+    });
+    document.getElementById("mealList").innerHTML = rowsHtml.join("");
   }
   renderCalorieReport();
 }
 
-document.getElementById("logDate").addEventListener("change", renderMeals);
+function setLogDate(ymd) {
+  if (!isValidCalendarDate(ymd)) return;
+  const el = document.getElementById("logDate");
+  if (el) el.value = ymd;
+  editingMealId = null;
+  renderMeals();
+}
+
+document.getElementById("logDate").addEventListener("change", () => {
+  editingMealId = null;
+  renderMeals();
+});
+document.getElementById("logDatePrevBtn").addEventListener("click", () => {
+  setLogDate(addDaysYmd(getSelectedLogDate(), -1));
+});
+document.getElementById("logDateNextBtn").addEventListener("click", () => {
+  setLogDate(addDaysYmd(getSelectedLogDate(), 1));
+});
+document.getElementById("copyYesterdayBtn").addEventListener("click", () => {
+  const targetYmd = getSelectedLogDate();
+  const sourceYmd = addDaysYmd(targetYmd, -1);
+  const cloned = cloneMealsForDate(meals, sourceYmd, targetYmd);
+  if (!cloned.length) {
+    toast(`Aucun repas enregistré hier (${sourceYmd})`);
+    return;
+  }
+  meals.push(...cloned);
+  editingMealId = null;
+  const saved = persistState(["meals"]);
+  markTabsDirty("dash");
+  renderMeals();
+  if (saved.ok) toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier`);
+});
+
+function saveInlineMealEdit(id, rowEl) {
+  if (!rowEl) return;
+  const getVal = (field) => {
+    const inp = rowEl.querySelector(`[data-meal-field="${field}"]`);
+    return inp ? inp.value : "";
+  };
+  try {
+    const nextMeals = updateMealEntry(meals, id, {
+      name: getVal("name"),
+      slot: getVal("slot"),
+      kcal: getVal("kcal"),
+      p: getVal("p"),
+      l: getVal("l"),
+      g: getVal("g")
+    });
+    meals = nextMeals;
+    editingMealId = null;
+    const saved = persistState(["meals"]);
+    markTabsDirty("dash");
+    renderMeals();
+    if (saved.ok) toast("Repas mis à jour");
+  } catch (err) {
+    toast(err.message || "Valeurs invalides");
+  }
+}
 
 document.getElementById("mealList").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-del-meal]");
-  if (!btn) return;
-  const mealListEl = document.getElementById("mealList");
-  const btns = Array.from(mealListEl.querySelectorAll("[data-del-meal]"));
-  const deletedIndex = Math.max(0, btns.indexOf(btn));
-  const id = btn.dataset.delMeal;
-  const before = meals.length;
-  meals = meals.filter(m => m.id !== id);
-  if (meals.length === before) return;
-  persistState();
+  const editBtn = e.target.closest("[data-edit-meal]");
+  if (editBtn) {
+    editingMealId = editBtn.dataset.editMeal;
+    renderMeals();
+    const firstInput = document.querySelector(`[data-edit-meal-row="${CSS.escape(editingMealId)}"] [data-meal-field="name"]`);
+    if (firstInput) firstInput.focus();
+    return;
+  }
+  const cancelBtn = e.target.closest("[data-cancel-meal]");
+  if (cancelBtn) {
+    editingMealId = null;
+    renderMeals();
+    return;
+  }
+  const saveBtn = e.target.closest("[data-save-meal]");
+  if (saveBtn) {
+    const id = saveBtn.dataset.saveMeal;
+    saveInlineMealEdit(id, saveBtn.closest("[data-edit-meal-row]"));
+    return;
+  }
+  const dupBtn = e.target.closest("[data-dup-meal]");
+  if (dupBtn) {
+    const id = dupBtn.dataset.dupMeal;
+    const orig = meals.find(m => m.id === id);
+    if (!orig) return;
+    const existingIds = new Set(meals.map(m => m.id));
+    const copy = cloneMealEntry(orig, getSelectedLogDate(), existingIds, meals.length);
+    meals.push(copy);
+    const savedDup = persistState(["meals"]);
+    markTabsDirty("dash");
+    renderMeals();
+    if (savedDup.ok) toast("Repas dupliqué");
+    return;
+  }
+  const delBtn = e.target.closest("[data-del-meal]");
+  if (!delBtn) return;
+  const listEl = document.getElementById("mealList");
+  const delButtons = Array.from(listEl.querySelectorAll("[data-del-meal]"));
+  const deletedBtnIndex = delButtons.indexOf(delBtn);
+  const id = delBtn.dataset.delMeal;
+  const idx = meals.findIndex(m => m.id === id);
+  if (idx === -1) return;
+  const deletedMeal = { ...meals[idx] };
+  const deletedIndex = idx;
+  if (editingMealId === id) editingMealId = null;
+  meals.splice(idx, 1);
+  const saved = persistState(["meals"]);
+  markTabsDirty("dash");
   renderMeals();
-  restoreFocusAfterDelete({
-    container: mealListEl,
-    itemSelector: "[data-del-meal]",
-    deletedIndex,
-    fallbackSelector: "#quickMealSelect"
+  restoreFocusAfterDelete(listEl, "[data-del-meal]", deletedBtnIndex, "quickMealSelect");
+  toast(saved.ok ? "Repas supprimé" : "Repas retiré (non enregistré)", {
+    durationMs: 5000,
+    actionLabel: "Annuler",
+    onAction: () => {
+      if (meals.some(m => m.id === deletedMeal.id)) return;
+      const insertAt = Math.min(deletedIndex, meals.length);
+      meals.splice(insertAt, 0, deletedMeal);
+      const restoredSave = persistState(["meals"]);
+      markTabsDirty("dash");
+      renderMeals();
+      if (restoredSave.ok) toast("Repas restauré");
+    }
   });
+});
+
+document.getElementById("mealList").addEventListener("keydown", (e) => {
+  const row = e.target.closest("[data-edit-meal-row]");
+  if (!row) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    editingMealId = null;
+    renderMeals();
+  } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+    e.preventDefault();
+    saveInlineMealEdit(row.dataset.editMealRow, row);
+  }
 });
 
 document.getElementById("addMealBtn").addEventListener("click", () => {
@@ -1673,6 +2101,8 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     return;
   }
   const dateStr = getSelectedLogDate();
+  const slotEl = document.getElementById("mealSlot");
+  const slot = normalizeMealSlot(slotEl ? slotEl.value : "");
   meals.push({
     id: `ml_${dateStr}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date: dateStr,
@@ -1681,14 +2111,17 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     p,
     l,
     g,
-    source: "extra"
+    source: "extra",
+    slot
   });
   ["mealName", "mealKcal", "mealP", "mealL", "mealG"].forEach(id => {
     document.getElementById(id).value = "";
   });
-  persistState();
+  if (slotEl) slotEl.value = "";
+  const saved = persistState(["meals"]);
+  markTabsDirty("dash");
   renderMeals();
-  toast("Aliment hors repas ajouté");
+  if (saved.ok) toast("Aliment hors repas ajouté");
 });
 
 // ---------------------------------------------------------------------------
@@ -1722,19 +2155,14 @@ function renderSavedFoods() {
 document.getElementById("savedFoodsWrap").addEventListener("click", (e) => {
   const delBtn = e.target.closest("[data-del-saved]");
   if (delBtn) {
-    const wrap = document.getElementById("savedFoodsWrap");
-    const btns = Array.from(wrap.querySelectorAll("[data-del-saved]"));
-    const deletedIndex = Math.max(0, btns.indexOf(delBtn));
+    const wrapEl = document.getElementById("savedFoodsWrap");
+    const delButtons = Array.from(wrapEl.querySelectorAll("[data-del-saved]"));
+    const deletedIndex = delButtons.indexOf(delBtn);
     savedFoods = removeSavedFood(savedFoods, delBtn.dataset.delSaved);
-    persistState();
+    persistState(["savedFoods"]);
     renderSavedFoods();
     if (lastFoodResults.length) renderFoodSearchResults();
-    restoreFocusAfterDelete({
-      container: wrap,
-      itemSelector: "[data-del-saved]",
-      deletedIndex,
-      fallbackSelector: "#foodSearchQuery"
-    });
+    restoreFocusAfterDelete(wrapEl, "[data-del-saved]", deletedIndex, "foodSearchQuery");
     return;
   }
   const loadBtn = e.target.closest("[data-load-saved]");
@@ -1779,6 +2207,7 @@ function renderFoodSearchResults() {
       <div class="off-item-controls">
         <input class="off-qty-input" type="number" min="0.1" max="5000" step="any" value="${defaultQty}" aria-label="Quantité" data-food-qty="${idx}" />
         <select class="off-unit-select" aria-label="Unité" data-food-unit="${idx}" data-prev-unit="${escapeHtml(defaultUnit.id)}">${optsHtml}</select>
+        <select class="off-slot-select" aria-label="Créneau repas" data-food-slot="${idx}">${buildSlotOptionsHtml("")}</select>
         <button class="action" type="button" data-add-food-idx="${idx}">+ Ajouter (hors repas)</button>
       </div>
     </div>`;
@@ -1897,7 +2326,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     const item = lastFoodResults[idx];
     if (!item) return;
     savedFoods = toggleFavoriteFood(savedFoods, item);
-    persistState();
+    const saved = persistState(["savedFoods"]);
     renderSavedFoods();
     const nowFav = isSavedFavorite(item);
     favBtn.classList.toggle("is-fav", nowFav);
@@ -1905,7 +2334,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     favBtn.setAttribute("aria-label", nowFav ? "Retirer des favoris" : "Ajouter aux favoris hors ligne");
     favBtn.title = nowFav ? "Retirer des favoris" : "Ajouter aux favoris";
     favBtn.textContent = nowFav ? "★" : "☆";
-    toast(nowFav ? "Ajouté aux favoris hors ligne" : "Retiré des favoris");
+    if (saved.ok) toast(nowFav ? "Ajouté aux favoris hors ligne" : "Retiré des favoris");
     return;
   }
 
@@ -1931,6 +2360,8 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     ? `${formatQtyNumber(rawQty)} ${unitObj.id}`
     : `${formatQtyNumber(rawQty)} ${unitObj.id === "pack" ? (rawQty > 1.01 ? "emballages" : "emballage") : (rawQty > 1.01 ? "portions" : "portion")}${m.equivMetric ? " · " + m.equivMetric : ""}`;
   const dateStr = getSelectedLogDate();
+  const slotSelect = document.querySelector(`[data-food-slot="${idx}"]`);
+  const slot = normalizeMealSlot(slotSelect ? slotSelect.value : "");
   meals.push({
     id: `ml_${dateStr}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date: dateStr,
@@ -1939,13 +2370,15 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     p: Math.min(500, Math.max(0, Math.round(m.prot))),
     l: Math.min(500, Math.max(0, Math.round(m.fat))),
     g: Math.min(1500, Math.max(0, Math.round(m.carb))),
-    source: "extra"
+    source: "extra",
+    slot
   });
   savedFoods = upsertSavedFood(savedFoods, item);
-  persistState();
+  const saved = persistState(["meals", "savedFoods"]);
+  markTabsDirty("dash");
   renderSavedFoods();
   renderMeals();
-  toast("Aliment hors repas ajouté");
+  if (saved.ok) toast("Aliment hors repas ajouté");
 });
 
 // ---------------------------------------------------------------------------
@@ -1967,18 +2400,25 @@ function renderMeasureSummary() {
   const profMuscle = getProfileMusclePct(profile);
   const profLean = getProfileLeanKg(profile);
 
+  const trendSummary = computeWeightTrendSummary(chrono);
   const lastW = chrono.length ? chrono[chrono.length - 1].weight : (hasProfWeight ? profile.weightKg : null);
-  const firstW = chrono.length ? chrono[0].weight : null;
+  const displayWeight = trendSummary ? trendSummary.latestTrendWeight : lastW;
+  const weightLabel = trendSummary ? "Poids (tendance)" : "Poids";
   let wSub = "aucune donnée";
-  if (chrono.length) {
-    const parts = [];
-    if (chrono.length >= 2) parts.push(`${fmtSignedDelta(lastW - firstW, "kg")} vs début`);
-    else if (hasProfWeight) parts.push(`${fmtSignedDelta(lastW - profile.weightKg, "kg")} vs profil`);
+  if (trendSummary) {
+    const parts = [`Brut ${formatDec(trendSummary.latestRawWeight, 1)} kg`];
+    if (trendSummary.weeklyRateKg !== null) {
+      parts.push(`${fmtSignedDelta(trendSummary.weeklyRateKg, "kg/sem")}`);
+    } else if (chrono.length >= 2) {
+      parts.push(`${fmtSignedDelta(lastW - chrono[0].weight, "kg")} vs début`);
+    } else if (hasProfWeight) {
+      parts.push(`${fmtSignedDelta(lastW - profile.weightKg, "kg")} vs profil`);
+    }
     if (hasTargetWeight) {
-      const rem = lastW - profile.targetWeightKg;
+      const rem = trendSummary.latestTrendWeight - profile.targetWeightKg;
       parts.push(rem > 0.05 ? `reste ${formatDec(rem, 1)} kg` : "objectif atteint");
     }
-    wSub = parts.length ? parts.join(" · ") : "1re pesée enregistrée";
+    wSub = parts.join(" · ");
   } else if (hasProfWeight) {
     wSub = hasTargetWeight ? `Réf. profil · cible ${formatDec(profile.targetWeightKg, 1)} kg` : "Réf. profil";
   }
@@ -2023,8 +2463,8 @@ function renderMeasureSummary() {
 
   gridEl.innerHTML = `
     <div class="stat-box">
-      <div class="muted">Poids</div>
-      <div class="kpi-sm nums" style="color:var(--accent)">${lastW !== null ? formatDec(lastW, 1) + " kg" : "—"}</div>
+      <div class="muted">${escapeHtml(weightLabel)}</div>
+      <div class="kpi-sm nums" style="color:var(--accent)">${displayWeight !== null ? formatDec(displayWeight, 1) + " kg" : "—"}</div>
       <div class="muted nums">${escapeHtml(wSub)}</div>
     </div>
     <div class="stat-box">
@@ -2045,27 +2485,72 @@ function renderMeasureSummary() {
   `;
 }
 
+function renderMeasureRowHtml(m) {
+  if (editingMeasureId === m.id) {
+    return `<tr class="inline-edit-row" data-edit-measure-row="${escapeHtml(m.id)}">
+      <td colspan="7">
+        <div class="inline-edit-grid">
+          <div class="inline-edit-field">
+            <label>Date</label>
+            <input type="date" data-measure-field="date" value="${escapeHtml(m.date)}" aria-label="Date de la pesée" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Poids (kg)</label>
+            <input type="number" step="0.1" min="30" max="300" data-measure-field="weight" value="${escapeHtml(m.weight)}" aria-label="Poids en kg" />
+          </div>
+          <div class="inline-edit-field">
+            <label>MG (%)</label>
+            <input type="number" step="0.1" min="0" max="70" data-measure-field="fat" value="${m.fat ? escapeHtml(m.fat) : ""}" placeholder="0" aria-label="Masse grasse en pourcentage" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Muscle (%)</label>
+            <input type="number" step="0.1" min="0" max="95" data-measure-field="muscle" value="${m.muscle ? escapeHtml(m.muscle) : ""}" placeholder="0" aria-label="Masse musculaire en pourcentage" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Maigre (kg)</label>
+            <input type="number" step="0.1" min="0" max="200" data-measure-field="lean" value="${m.lean ? escapeHtml(m.lean) : ""}" placeholder="Auto" aria-label="Masse maigre en kg" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Eau (%)</label>
+            <input type="number" step="0.1" min="0" max="85" data-measure-field="water" value="${m.water ? escapeHtml(m.water) : ""}" placeholder="0" aria-label="Eau en pourcentage" />
+          </div>
+        </div>
+        <div class="inline-edit-actions">
+          <button class="secondary" type="button" data-cancel-measure="${escapeHtml(m.id)}">Annuler</button>
+          <button class="action" type="button" data-save-measure="${escapeHtml(m.id)}">Enregistrer</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+  const leanVal = getMeasureLeanKg(m);
+  const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
+  return `<tr>
+    <td class="nums">${escapeHtml(m.date)}</td>
+    <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
+    <td class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
+    <td class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
+    <td class="nums">${lean}</td>
+    <td class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
+    <td>
+      <div class="row-actions">
+        <button class="row-btn" type="button" data-edit-measure="${escapeHtml(m.id)}" aria-label="Modifier la mesure" title="Modifier">✎</button>
+        <button class="del-btn" type="button" data-del-measure="${escapeHtml(m.id)}" aria-label="Supprimer la mesure" title="Supprimer">✕</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
 function renderMeasuresTable() {
-  ensureMeasureIds();
   renderMeasureSummary();
-  const sorted = [...measures].sort((a, b) => b.date.localeCompare(a.date));
+  const sorted = getMeasuresChronological().slice().reverse();
+  if (editingMeasureId && !sorted.some(m => m.id === editingMeasureId)) {
+    editingMeasureId = null;
+  }
   if (!sorted.length) {
     document.getElementById("measureTable").innerHTML =
       `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
   } else {
-    document.getElementById("measureTable").innerHTML = sorted.map(m => {
-      const leanVal = getMeasureLeanKg(m);
-      const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
-      return `<tr>
-        <td class="nums">${escapeHtml(m.date)}</td>
-        <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
-        <td class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
-        <td class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
-        <td class="nums">${lean}</td>
-        <td class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
-        <td><button class="del-btn" type="button" data-del-measure="${escapeHtml(m.id)}" aria-label="Supprimer la mesure">✕</button></td>
-      </tr>`;
-    }).join("");
+    document.getElementById("measureTable").innerHTML = sorted.map(renderMeasureRowHtml).join("");
   }
 }
 
@@ -2074,11 +2559,34 @@ function renderChart() {
     svgEl: document.getElementById("weightChart"),
     legendEl: document.getElementById("chartLegend"),
     readoutEl: document.getElementById("weightChartReadout"),
-    measures,
+    summaryEl: document.getElementById("weightChartSummary"),
+    measures: getMeasuresChronological(),
+    measuresSorted: true,
     profile,
-    selectedMetrics
+    selectedMetrics,
+    range: weightChartRange
   });
 }
+
+function syncWeightRangePills() {
+  const container = document.getElementById("weightRangePills");
+  if (!container) return;
+  container.querySelectorAll("[data-weight-range]").forEach(btn => {
+    const isActive = btn.dataset.weightRange === weightChartRange;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+document.getElementById("weightRangePills").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-weight-range]");
+  if (!btn) return;
+  const next = btn.dataset.weightRange;
+  if (next !== "7d" && next !== "14d" && next !== "30d" && next !== "all") return;
+  weightChartRange = next;
+  syncWeightRangePills();
+  renderChart();
+});
 
 function syncChartMetricPills() {
   document.querySelectorAll("#chartMetricPills .pill").forEach(x => {
@@ -2106,27 +2614,104 @@ document.querySelectorAll("#chartMetricPills .pill").forEach(p => {
   });
 });
 
+function saveInlineMeasureEdit(id, rowEl) {
+  if (!rowEl) return;
+  const getVal = (field) => {
+    const inp = rowEl.querySelector(`[data-measure-field="${field}"]`);
+    return inp ? inp.value : "";
+  };
+  try {
+    const nextMeasures = updateMeasureEntry(measures, id, {
+      date: getVal("date"),
+      weight: getVal("weight"),
+      fat: getVal("fat"),
+      muscle: getVal("muscle"),
+      lean: getVal("lean"),
+      water: getVal("water")
+    });
+    measures = nextMeasures;
+    invalidateMeasuresCache();
+    editingMeasureId = null;
+    const saved = persistState(["measures"]);
+    renderMeasuresTable();
+    renderChart();
+    markTabsDirty("dash", "meta");
+    renderShellAndBanners();
+    if (saved.ok) toast("Mesure mise à jour");
+  } catch (err) {
+    toast(err.message || "Valeurs invalides");
+  }
+}
+
 document.getElementById("measureTable").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-del-measure]");
-  if (!btn) return;
-  const tableBody = document.getElementById("measureTable");
-  const btns = Array.from(tableBody.querySelectorAll("[data-del-measure]"));
-  const deletedIndex = Math.max(0, btns.indexOf(btn));
-  const id = btn.dataset.delMeasure;
-  const before = measures.length;
-  measures = measures.filter(m => m.id !== id);
-  if (measures.length === before) return;
-  persistState();
+  const editBtn = e.target.closest("[data-edit-measure]");
+  if (editBtn) {
+    editingMeasureId = editBtn.dataset.editMeasure;
+    renderMeasuresTable();
+    const firstInput = document.querySelector(`[data-edit-measure-row="${CSS.escape(editingMeasureId)}"] [data-measure-field="weight"]`);
+    if (firstInput) firstInput.focus();
+    return;
+  }
+  const cancelBtn = e.target.closest("[data-cancel-measure]");
+  if (cancelBtn) {
+    editingMeasureId = null;
+    renderMeasuresTable();
+    return;
+  }
+  const saveBtn = e.target.closest("[data-save-measure]");
+  if (saveBtn) {
+    const id = saveBtn.dataset.saveMeasure;
+    saveInlineMeasureEdit(id, saveBtn.closest("[data-edit-measure-row]"));
+    return;
+  }
+  const delBtn = e.target.closest("[data-del-measure]");
+  if (!delBtn) return;
+  const tableEl = document.getElementById("measureTable");
+  const delButtons = Array.from(tableEl.querySelectorAll("[data-del-measure]"));
+  const deletedBtnIndex = delButtons.indexOf(delBtn);
+  const id = delBtn.dataset.delMeasure;
+  const idx = measures.findIndex(m => m.id === id);
+  if (idx === -1) return;
+  const deletedMeasure = { ...measures[idx] };
+  const deletedIndex = idx;
+  if (editingMeasureId === id) editingMeasureId = null;
+  measures.splice(idx, 1);
+  invalidateMeasuresCache();
+  const saved = persistState(["measures"]);
   renderMeasuresTable();
   renderChart();
-  renderBrandAndDashboard();
-  toast("Mesure supprimée");
-  restoreFocusAfterDelete({
-    container: tableBody,
-    itemSelector: "[data-del-measure]",
-    deletedIndex,
-    fallbackSelector: "#mWeight"
+  markTabsDirty("dash", "meta");
+  renderShellAndBanners();
+  restoreFocusAfterDelete(tableEl, "[data-del-measure]", deletedBtnIndex, "mWeight");
+  toast(saved.ok ? "Mesure supprimée" : "Mesure retirée (non enregistrée)", {
+    durationMs: 5000,
+    actionLabel: "Annuler",
+    onAction: () => {
+      if (measures.some(m => m.id === deletedMeasure.id)) return;
+      const insertAt = Math.min(deletedIndex, measures.length);
+      measures.splice(insertAt, 0, deletedMeasure);
+      invalidateMeasuresCache();
+      const restoredSave = persistState(["measures"]);
+      renderMeasuresTable();
+      renderChart();
+      markTabsDirty("dash", "meta");
+      renderShellAndBanners();
+      if (restoredSave.ok) toast("Mesure restaurée");
+    }
   });
+});
+
+document.getElementById("measureTable").addEventListener("keydown", (e) => {
+  const row = e.target.closest("[data-edit-measure-row]");
+  if (!row) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    editingMeasureId = null;
+    renderMeasuresTable();
+  } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+    e.preventDefault();
+    saveInlineMeasureEdit(row.dataset.editMeasureRow, row);
+  }
 });
 
 document.getElementById("mDate").value = getTodayYmd();
@@ -2142,12 +2727,14 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
       water: document.getElementById("mWater").value
     }, measures.length);
     measures.push(entry);
+    invalidateMeasuresCache();
     ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
-    persistState();
+    const saved = persistState(["measures"]);
     renderMeasuresTable();
     renderChart();
-    renderBrandAndDashboard();
-    toast("Mesure enregistrée");
+    markTabsDirty("dash", "meta");
+    renderShellAndBanners();
+    if (saved.ok) toast("Mesure enregistrée");
   } catch (err) {
     toast(err.message);
   }
@@ -2170,29 +2757,30 @@ function applyBackupObject(obj) {
   rotationIdx = valid.rotationIdx;
   meals = valid.meals;
   measures = valid.measures;
+  invalidateMeasuresCache();
   checkedSteps = valid.checkedSteps;
   savedFoods = valid.savedFoods;
   lastBackupIso = valid.exportedAt;
   isDemoMode = false;
   userInteractedOnStartup = true;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  clearQuarantinedKeys({ removeCorruptValues: false });
+  const persistRes = persistState();
+  flushPendingIdbSync();
   closeWelcomeModal(true);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
-  document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
-  toast("Sauvegarde validée et restaurée");
+  markAllTabsDirty();
+  renderActiveTab(true);
+  if (persistRes && !persistRes.ok) {
+    document.getElementById("backupStatus").textContent =
+      `Restauré en mémoire (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}), mais le stockage local est plein (${persistRes.failedKeys.length} clé${persistRes.failedKeys.length > 1 ? "s" : ""} non enregistrée${persistRes.failedKeys.length > 1 ? "s" : ""}).`;
+    toast("Stockage local saturé : certaines données n'ont pas pu être enregistrées");
+  } else {
+    document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
+    toast("Sauvegarde validée et restaurée");
+  }
   return true;
 }
 
@@ -2200,9 +2788,9 @@ function recordExportTimestamp() {
   lastBackupIso = new Date().toISOString();
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   backupReminderSnoozed = false;
-  persistState();
-  renderBackupMeta();
-  renderBrandAndDashboard();
+  persistState(["lastBackupIso"]);
+  markTabsDirty("dash", "backup");
+  renderActiveTab(true);
 }
 
 function exportBackupFile() {
@@ -2222,7 +2810,54 @@ function exportBackupFile() {
   toast("Sauvegarde .json téléchargée");
 }
 
+function exportQuarantinedRawFile() {
+  const payload = buildQuarantineExportObject();
+  if (!payload.entries.length) {
+    toast("Aucune donnée en quarantaine à exporter");
+    return;
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const filename = "suivi_poids_quarantaine_" + getTodayYmd() + ".json";
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("Données brutes exportées (.json)");
+}
+
 document.getElementById("exportBackupBtn").addEventListener("click", exportBackupFile);
+document.getElementById("storageErrorExportBtn").addEventListener("click", exportBackupFile);
+document.getElementById("quarantineExportRawBtn").addEventListener("click", exportQuarantinedRawFile);
+document.getElementById("quarantineRestoreIdbBtn").addEventListener("click", async () => {
+  const res = await restoreFromIdbMirror();
+  if (!res.ok) {
+    toast(res.reason === "empty"
+      ? "Aucune copie de secours trouvée dans le miroir local"
+      : "Impossible de lire le miroir local");
+    return;
+  }
+  userInteractedOnStartup = true;
+  storageHealth.localFailed = !res.writeOk;
+  storageHealth.failedKeys = res.failedKeys || [];
+  storageHealth.idbFailed = false;
+  reloadFromStorage(false);
+  renderStorageHealthBanners();
+  if (res.writeOk) {
+    toast("Données restaurées depuis le miroir local");
+  }
+});
+document.getElementById("quarantineClearBtn").addEventListener("click", () => {
+  clearQuarantinedKeys({ removeCorruptValues: true });
+  userInteractedOnStartup = true;
+  const saved = persistState();
+  renderStorageHealthBanners();
+  renderBrandAndDashboard();
+  if (saved.ok) toast("Clés corrompues effacées, sauvegarde réactivée");
+});
 document.getElementById("triggerImportBtn").addEventListener("click", () => {
   document.getElementById("importFileInput").click();
 });
@@ -2234,10 +2869,20 @@ document.getElementById("copyBackupBtn").addEventListener("click", async () => {
 document.getElementById("importFileInput").addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (file.size > MAX_BACKUP_BYTES) {
+    document.getElementById("backupStatus").textContent = "Schéma rejeté : fichier de sauvegarde trop volumineux (max 2 Mo).";
+    toast("Fichier trop volumineux (max 2 Mo)");
+    e.target.value = "";
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      applyBackupObject(JSON.parse(reader.result));
+      const text = String(reader.result || "");
+      if (getUtf8ByteLength(text) > MAX_BACKUP_BYTES) {
+        throw new Error("fichier de sauvegarde trop volumineux (max 2 Mo).");
+      }
+      applyBackupObject(JSON.parse(text));
     } catch (err) {
       document.getElementById("backupStatus").textContent = "Schéma rejeté : " + err.message;
       toast("Fichier invalide");
@@ -2258,6 +2903,11 @@ document.getElementById("restorePasteBtn").addEventListener("click", () => {
   if (!raw) {
     document.getElementById("backupStatus").textContent = "Collez d'abord le contenu JSON de votre sauvegarde.";
     toast("Champ JSON vide");
+    return;
+  }
+  if (getUtf8ByteLength(raw) > MAX_BACKUP_BYTES) {
+    document.getElementById("backupStatus").textContent = "Schéma rejeté : contenu JSON trop volumineux (max 2 Mo).";
+    toast("JSON trop volumineux (max 2 Mo)");
     return;
   }
   try {
@@ -2347,6 +2997,11 @@ document.getElementById("gistPullBtn").addEventListener("click", async () => {
 document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   if (!confirm("Effacer toutes les données locales ?")) return;
   getAllWipeKeys().forEach(safeStorageRemove);
+  clearAllQuarantineStorageKeys();
+  resetQuarantineState();
+  storageHealth.localFailed = false;
+  storageHealth.failedKeys = [];
+  storageHealth.idbFailed = false;
   await clearIdbMirror();
   applyTheme(getSystemTheme());
   profile = { ...DEFAULT_PROFILE };
@@ -2356,11 +3011,13 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   rotationIdx = 0;
   meals = [];
   measures = [];
+  invalidateMeasuresCache();
   checkedSteps = {};
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   const gistTokenEl = document.getElementById("gistToken");
   const gistIdEl = document.getElementById("gistId");
@@ -2370,17 +3027,9 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   if (gistIdEl) gistIdEl.value = "";
   if (gistPassEl) gistPassEl.value = "";
   if (gistRemEl) gistRemEl.checked = false;
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
+  renderStorageHealthBanners();
   document.getElementById("backupStatus").textContent = "Toutes les données locales ont été effacées.";
   toast("Données réinitialisées");
 });
@@ -2397,29 +3046,17 @@ function reloadFromStorage(fromStorageEvent = false) {
   rotationIdx = loadInitialRotationIdx();
   meals = loadInitialMeals();
   measures = loadInitialMeasures();
+  invalidateMeasuresCache();
   checkedSteps = loadInitialSteps();
   savedFoods = loadInitialSavedFoods();
   lastBackupIso = loadLastBackupIso();
   isDemoMode = loadDemoModeFlag();
-  ensureMeasureIds();
-  ensureMealIds();
-  syncPhasePills();
-  const editingMeta = document.getElementById("tab-meta").classList.contains("active") && profileFormDirty;
-  if (!editingMeta) {
-    fillProfileForm(profile);
-    renderCalculatorPreview(profile);
-  }
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
+  renderStorageHealthBanners();
   if (profile.configured || meals.length > 0 || measures.length > 0) {
     closeWelcomeModal(true);
-  } else if (fromStorageEvent && !isDemoMode) {
+  } else if (fromStorageEvent && !isDemoMode && !hasQuarantinedKeys()) {
     const gistPassEl = document.getElementById("gistPassphrase");
     if (gistPassEl && !safeStorageGet(STORAGE_KEYS.gistToken)) gistPassEl.value = "";
     openWelcomeModal();
@@ -2445,20 +3082,27 @@ function registerServiceWorker() {
 async function initAppState() {
   const logDateEl = document.getElementById("logDate");
   if (logDateEl && !logDateEl.value) logDateEl.value = lastKnownTodayYmd;
-  syncPhasePills();
-  syncChartMetricPills();
-  syncCalRangePills();
+  activeTab = "dash";
   reloadFromStorage(false);
   switchTab("dash", false);
   requestPersistentStorage();
   registerServiceWorker();
 
-  const restored = await hydrateFromIdbIfEmpty();
+  const isLocallyEmpty = !profile.configured && meals.length === 0 && measures.length === 0 && savedFoods.length === 0 && !isDemoMode;
+  const restored = isLocallyEmpty ? await hydrateFromIdbIfEmpty() : false;
   if (restored) {
     reloadFromStorage(false);
     toast("Données restaurées depuis le miroir local");
   }
-  if (!userInteractedOnStartup && !profile.configured && meals.length === 0 && measures.length === 0 && !isDemoMode) {
+  if (hasQuarantinedKeys() && typeof window !== "undefined") {
+    const scrollTop = () => window.scrollTo({ top: 0, behavior: "instant" });
+    if (document.readyState === "complete") {
+      requestAnimationFrame(scrollTop);
+    } else {
+      window.addEventListener("load", () => requestAnimationFrame(scrollTop), { once: true });
+    }
+  }
+  if (!userInteractedOnStartup && !profile.configured && meals.length === 0 && measures.length === 0 && !isDemoMode && !hasQuarantinedKeys()) {
     openWelcomeModal();
   }
 }
