@@ -23,7 +23,7 @@ Application web autonome (HTML / CSS / ES Modules natifs, sans bundler ni serveu
 - `assets/` : logo vectoriel `icon.svg` + icônes PNG `180`, `192`, `512` et `maskable-512`.
 - `tests/` & `.github/workflows/ci.yml` : vérifications statiques/confidentialité (`tests/verify.py`), tests unitaires Node (`tests/logic.test.mjs`) et tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).
 
-## Aperçu local
+## Aperçu local & Tests
 
 Les modules ES natifs nécessitent un serveur HTTP local (pas `file://`) :
 
@@ -32,6 +32,21 @@ python -m http.server 8000
 ```
 
 Puis ouvrez `http://localhost:8000/`.
+
+Pour exécuter localement la même suite de vérifications que la CI (Python 3.12+ et Node.js 22+) :
+
+```bash
+pip install -r requirements-dev.txt
+npm ci
+npx playwright install --with-deps chromium
+```
+
+Scripts disponibles :
+
+- `npm run test:verify` : vérifications statiques, recettes et confidentialité (`tests/verify.py`).
+- `npm test` : tests unitaires ES modules (`tests/logic.test.mjs`).
+- `npm run test:e2e` : tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).
+- `npm run test:all` : exécute les trois suites à la suite.
 
 ## Installer sur téléphone
 

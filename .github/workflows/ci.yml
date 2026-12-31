@@ -6,30 +6,54 @@ on:
   pull_request:
     branches: ["main"]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install Pillow & run static/privacy/recipe checks
-        run: |
-          pip install --quiet pillow
-          python tests/verify.py
+          cache: "pip"
+          cache-dependency-path: requirements-dev.txt
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+
+      - name: Install Python dependencies
+        run: pip install --quiet -r requirements-dev.txt
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run static/privacy/recipe checks
+        run: npm run test:verify
 
       - name: Run ES module unit tests
-        run: node --test tests/logic.test.mjs
+        run: npm test
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
 
       - name: Run Playwright E2E tests (Desktop & 360px Mobile)
-        run: |
-          npm install --no-save --silent playwright@1.50.1
-          npx playwright install --with-deps chromium
-          node tests/e2e.spec.mjs
+        run: npm run test:e2e
