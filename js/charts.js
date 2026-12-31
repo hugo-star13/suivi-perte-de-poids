@@ -34,9 +34,11 @@ function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, pro
   legendEl.innerHTML = items.join("");
 }
 
-function renderEmptySvg(svgEl, lines) {
+function renderEmptySvg(svgEl, lines, labelPrefix = "") {
   svgEl.classList.add("is-empty");
   svgEl.setAttribute("viewBox", "0 0 360 110");
+  const msg = lines.join(" ").replace(/\s+/g, " ").trim();
+  svgEl.setAttribute("aria-label", labelPrefix ? `${labelPrefix} : ${msg}` : msg);
   const startY = lines.length === 1 ? 58 : 48;
   const tspans = lines.map((line, idx) =>
     `<tspan x="180" y="${startY + idx * 18}">${escapeHtml(line)}</tspan>`
@@ -44,7 +46,7 @@ function renderEmptySvg(svgEl, lines) {
   svgEl.innerHTML = `<text text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
 }
 
-export function renderWeightChart({ svgEl, legendEl, measures, profile, selectedMetrics }) {
+export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, profile, selectedMetrics }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
   const allSeries = [...measures].sort((a, b) => a.date.localeCompare(b.date));
   const series = allSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
@@ -54,26 +56,26 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct);
 
   if (!series.length) {
+    let lines;
     if (activeKeys.length === 1 && activeKeys[0] === "lean") {
-      const lines = ["Renseignez la masse maigre (kg) ou la MG (%)", "dans vos pesées pour afficher la courbe."];
+      lines = ["Renseignez la masse maigre (kg) ou la MG (%)", "dans vos pesées pour afficher la courbe."];
       if (profileLeanKg !== null) {
         lines.push(`(Réf. profil : ${formatDec(profileLeanKg, 1)} kg)`);
       }
-      renderEmptySvg(svgEl, lines);
-      return;
-    }
-    if (activeKeys.length === 1 && activeKeys[0] === "muscle") {
-      const lines = ["Renseignez la masse musculaire (%)", "dans vos pesées pour afficher la courbe."];
+    } else if (activeKeys.length === 1 && activeKeys[0] === "muscle") {
+      lines = ["Renseignez la masse musculaire (%)", "dans vos pesées pour afficher la courbe."];
       if (profileMusclePct !== null) {
         lines.push(`(Réf. profil : ${formatDec(profileMusclePct, 1)} %)`);
       }
-      renderEmptySvg(svgEl, lines);
-      return;
+    } else {
+      lines = allSeries.length
+        ? ["Aucune donnée renseignée pour", "les courbes sélectionnées."]
+        : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
     }
-    const lines = allSeries.length
-      ? ["Aucune donnée renseignée pour", "les courbes sélectionnées."]
-      : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
-    renderEmptySvg(svgEl, lines);
+    renderEmptySvg(svgEl, lines, "Graphique d'évolution des mesures");
+    if (summaryEl) {
+      summaryEl.textContent = lines.join(" ").replace(/\s+/g, " ").trim();
+    }
     return;
   }
   svgEl.classList.remove("is-empty");
@@ -207,6 +209,31 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   ).join("");
 
   svgEl.innerHTML = `${grid}${curvesSvg}${dateLabels}`;
+
+  const metricSummaries = activeKeys.map(k => {
+    const meta = CHART_METRICS[k];
+    const vals = series.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
+    if (!vals.length) return `${meta.label} : aucune donnée`;
+    const first = vals[0];
+    const last = vals[vals.length - 1];
+    if (vals.length >= 2) {
+      const diff = Number((last - first).toFixed(1));
+      const sign = diff > 0 ? "+" : "";
+      return `${meta.label} : dernier ${formatDec(last, 1)} ${meta.unit} (${sign}${formatDec(diff, 1)} ${meta.unit})`;
+    }
+    return `${meta.label} : ${formatDec(last, 1)} ${meta.unit}`;
+  });
+  if (hasTarget) {
+    metricSummaries.push(`objectif poids ${formatDec(profile.targetWeightKg, 1)} kg`);
+  }
+  const periodTxt = series.length === 1
+    ? `1 pesée le ${series[0].date}`
+    : `${series.length} pesées du ${series[0].date} au ${series[series.length - 1].date}`;
+  const ariaSummary = `Graphique d'évolution des mesures (${periodTxt}). ${metricSummaries.join(" ; ")}.`;
+  svgEl.setAttribute("aria-label", ariaSummary);
+  if (summaryEl) {
+    summaryEl.textContent = `${ariaSummary} Consultez le tableau Historique des pesées ci-dessous pour le détail complet.`;
+  }
 }
 
 export function renderCalorieReport({
@@ -214,6 +241,7 @@ export function renderCalorieReport({
   statsEl,
   legendEl,
   svgEl,
+  tableBodyEl,
   meals,
   profile,
   dayType,
@@ -357,11 +385,25 @@ export function renderCalorieReport({
   legendEl.innerHTML = legendItems.join("");
 
   if (!allSortedDates.length) {
-    renderEmptySvg(svgEl, ["Enregistrez un repas pour afficher", "le rapport graphique des apports."]);
+    renderEmptySvg(
+      svgEl,
+      ["Enregistrez un repas pour afficher", "le rapport graphique des apports."],
+      "Rapport graphique des apports caloriques"
+    );
+    if (tableBodyEl) {
+      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré.</td></tr>`;
+    }
     return;
   }
   if (!loggedDays.length) {
-    renderEmptySvg(svgEl, ["Aucun repas enregistré sur cette période.", "Changez le filtre de temps ou la date."]);
+    renderEmptySvg(
+      svgEl,
+      ["Aucun repas enregistré sur cette période.", "Changez le filtre de temps ou la date."],
+      "Rapport graphique des apports caloriques"
+    );
+    if (tableBodyEl) {
+      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré sur cette période.</td></tr>`;
+    }
     return;
   }
   svgEl.classList.remove("is-empty");
@@ -392,6 +434,7 @@ export function renderCalorieReport({
   const labelStep = days.length > 14 ? Math.max(2, Math.ceil((days.length - 1) / 5)) : 2;
   const selIdx = days.findIndex(d => d.date === selYmd);
   const rollingPts = [];
+  const rollByDate = new Map();
 
   const bars = days.map((d, i) => {
     const cx = leftX + slotW * i + slotW / 2;
@@ -418,7 +461,9 @@ export function renderCalorieReport({
         if (dt >= winStart && dt <= d.date) winVals.push(entry.plan + entry.extra);
       });
       const rollAvg = winVals.reduce((s, v) => s + v, 0) / Math.max(1, winVals.length);
-      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: Math.round(rollAvg), count: winVals.length });
+      const rollRounded = Math.round(rollAvg);
+      rollByDate.set(d.date, rollRounded);
+      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: rollRounded, count: winVals.length });
     }
 
     const showKcalLbl = d.hasLogs && (days.length <= 7 || isSel);
@@ -461,4 +506,36 @@ export function renderCalorieReport({
   }
 
   svgEl.innerHTML = `${grid}${bars}${targetLine}${trendSvg}`;
+
+  if (tableBodyEl) {
+    tableBodyEl.innerHTML = days.map(d => {
+      const total = d.plan + d.extra;
+      const rollVal = rollByDate.get(d.date);
+      const dateCell = d.date === selYmd ? `<strong>${escapeHtml(d.date)}</strong>` : escapeHtml(d.date);
+      return `<tr>
+        <td class="nums">${dateCell}</td>
+        <td class="nums">${d.hasLogs ? formatInt(d.plan) : "—"}</td>
+        <td class="nums">${d.hasLogs ? formatInt(d.extra) : "—"}</td>
+        <td class="nums">${d.hasLogs ? `<strong>${formatInt(total)}</strong>` : "—"}</td>
+        <td class="nums">${rollVal !== undefined ? `${formatInt(rollVal)} kcal` : "—"}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  const periodLabel = range === "all"
+    ? `historique complet (${days.length} j)`
+    : `${days.length} jours`;
+  const dateRangeTxt = days.length === 1
+    ? `le ${days[0].date}`
+    : `du ${days[0].date} au ${days[days.length - 1].date}`;
+  const summaryParts = [
+    `Rapport graphique des apports caloriques sur ${periodLabel} (${loggedDays.length} j suivis, ${dateRangeTxt})`,
+    `moyenne ${formatInt(avgKcal)} kcal/j`
+  ];
+  if (targetKcal > 0) summaryParts.push(`cible ${formatInt(targetKcal)} kcal`);
+  if (rollingPts.length) {
+    summaryParts.push(`moyenne mobile 7 j : ${formatInt(rollingPts[rollingPts.length - 1].val)} kcal`);
+  }
+  summaryParts.push(`date sélectionnée ${selYmd} : ${formatInt(totalKcal)} kcal`);
+  svgEl.setAttribute("aria-label", `${summaryParts.join(", ")}.`);
 }
