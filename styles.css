@@ -270,6 +270,9 @@ section.tab.active { display: block; }
   border-radius: 50%;
   flex-shrink: 0;
 }
+.legend-swatch-muted {
+  opacity: 0.42;
+}
 
 button.action {
   background: var(--accent);

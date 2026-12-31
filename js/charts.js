@@ -7,7 +7,13 @@ import {
   diffDaysYmd,
   getTodayYmd
 } from "./utils.js";
-import { computeTargets, getProfileLeanKg, getProfileMusclePct, getChartMetricValue } from "./calculator.js";
+import {
+  computeTargets,
+  computeWeightTrendSeries,
+  getProfileLeanKg,
+  getProfileMusclePct,
+  getChartMetricValue
+} from "./calculator.js";
 
 export const CHART_METRICS = {
   weight: { label: "Poids", unit: "kg", axis: "kg", color: "var(--accent)" },
@@ -24,12 +30,35 @@ function ymdToEpochDay(ymd) {
   return Math.floor(Date.UTC(y, mo - 1, d) / 86400000);
 }
 
-function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
-  const items = activeKeys.map(k => {
+const WEIGHT_RANGE_DAYS = {
+  "7d": 7,
+  "14d": 14,
+  "30d": 30
+};
+
+function renderChartLegend(legendEl, activeKeys, visibleSeries, visibleTrendSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
+  const items = [];
+  activeKeys.forEach(k => {
     const meta = CHART_METRICS[k];
-    const vals = allSeries.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
+    if (k === "weight") {
+      const latestTrend = visibleTrendSeries.length
+        ? `${formatDec(visibleTrendSeries[visibleTrendSeries.length - 1].trendWeight, 1)} kg`
+        : "—";
+      const rawVals = visibleSeries.map(m => getChartMetricValue(m, "weight")).filter(v => v > 0);
+      const latestRaw = rawVals.length ? `${formatDec(rawVals[rawVals.length - 1], 1)} kg` : "—";
+      items.push(
+        `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>Tendance EWMA</strong> : <span class="nums">${escapeHtml(latestTrend)}</span></span></span>`
+      );
+      items.push(
+        `<span class="legend-item"><span class="legend-swatch legend-swatch-muted" style="background:${meta.color}"></span><span>Poids brut : <span class="nums">${escapeHtml(latestRaw)}</span></span></span>`
+      );
+      return;
+    }
+    const vals = visibleSeries.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
     const latest = vals.length ? `${formatDec(vals[vals.length - 1], 1)} ${meta.unit}` : "—";
-    return `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>${escapeHtml(meta.label)}</strong> : <span class="nums">${escapeHtml(latest)}</span></span></span>`;
+    items.push(
+      `<span class="legend-item"><span class="legend-swatch" style="background:${meta.color}"></span><span><strong>${escapeHtml(meta.label)}</strong> : <span class="nums">${escapeHtml(latest)}</span></span></span>`
+    );
   });
   if (selectedMetrics.has("lean") && profileLeanKg !== null) {
     items.push(`<span class="legend-item"><span class="nums">Réf. LBM : ${escapeHtml(formatDec(profileLeanKg, 1))} kg</span></span>`);
@@ -50,14 +79,78 @@ function renderEmptySvg(svgEl, lines) {
   svgEl.innerHTML = `<text text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
 }
 
-export function renderWeightChart({ svgEl, legendEl, measures, profile, selectedMetrics }) {
+function formatAxisDate(ymd, includeYear = false) {
+  const dm = `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
+  return includeYear ? `${dm}/${ymd.slice(2, 4)}` : dm;
+}
+
+function buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate) {
+  const tickCount = Math.min(5, totalSpanDays + 1);
+  const rawDates = [];
+  for (let k = 0; k < tickCount; k++) {
+    const offset = Math.round((totalSpanDays * k) / Math.max(1, tickCount - 1));
+    const dt = addDaysYmd(minDate, offset);
+    if (!rawDates.length || rawDates[rawDates.length - 1] !== dt) {
+      rawDates.push(dt);
+    }
+  }
+  if (rawDates[rawDates.length - 1] !== maxDate) {
+    rawDates.push(maxDate);
+  }
+  const minGapPx = 64;
+  const filtered = [];
+  const lastX = xForDate(maxDate);
+  for (let i = 0; i < rawDates.length; i++) {
+    const dt = rawDates[i];
+    const x = xForDate(dt);
+    if (i === 0) {
+      filtered.push({ date: dt, x });
+      continue;
+    }
+    if (i === rawDates.length - 1) {
+      if (filtered.length > 1 && x - filtered[filtered.length - 1].x < minGapPx) {
+        filtered.pop();
+      }
+      filtered.push({ date: dt, x });
+      continue;
+    }
+    const prevX = filtered[filtered.length - 1].x;
+    if (x - prevX >= minGapPx && lastX - x >= minGapPx) {
+      filtered.push({ date: dt, x });
+    }
+  }
+  return filtered;
+}
+
+export function renderWeightChart({ svgEl, legendEl, measures, profile, selectedMetrics, range = "all" }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
-  const allSeries = [...measures].sort((a, b) => a.date.localeCompare(b.date));
-  const series = allSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
+  const allSeries = [...measures]
+    .filter(m => m && isValidCalendarDate(m.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  // Compute EWMA trend over full chronological history BEFORE slicing to the active range
+  const fullTrendSeries = computeWeightTrendSeries(allSeries);
+  const trendByDate = new Map(fullTrendSeries.map(p => [p.date, p]));
+
+  const winDays = WEIGHT_RANGE_DAYS[range] || null;
+  let windowStart = null;
+  if (winDays && allSeries.length) {
+    const anchorDate = allSeries[allSeries.length - 1].date;
+    windowStart = addDaysYmd(anchorDate, -(winDays - 1));
+  }
+
+  const windowedSeries = windowStart
+    ? allSeries.filter(m => m.date >= windowStart)
+    : allSeries;
+  const visibleTrendSeries = windowStart
+    ? fullTrendSeries.filter(p => p.date >= windowStart)
+    : fullTrendSeries;
+  const series = windowedSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
+
   const profileLeanKg = selectedMetrics.has("lean") ? getProfileLeanKg(profile) : null;
   const profileMusclePct = selectedMetrics.has("muscle") ? getProfileMusclePct(profile) : null;
 
-  renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct);
+  renderChartLegend(legendEl, activeKeys, series, visibleTrendSeries, selectedMetrics, profileLeanKg, profileMusclePct);
 
   if (!series.length) {
     if (activeKeys.length === 1 && activeKeys[0] === "lean") {
@@ -77,17 +170,38 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
       return;
     }
     const lines = allSeries.length
-      ? ["Aucune donnée renseignée pour", "les courbes sélectionnées."]
+      ? (windowStart
+        ? ["Aucune mesure sur cette période.", "Élargissez le filtre ou ajoutez une pesée."]
+        : ["Aucune donnée renseignée pour", "les courbes sélectionnées."])
       : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
     renderEmptySvg(svgEl, lines);
     return;
   }
+
+  const minDate = series[0].date;
+  const maxDate = series[series.length - 1].date;
+  const totalSpanDays = diffDaysYmd(minDate, maxDate);
+  if (totalSpanDays <= 0) {
+    const lines = windowStart
+      ? ["1 seule date mesurée sur cette période.", "Élargissez le filtre ou ajoutez une pesée."]
+      : ["1 seule date mesurée pour le moment.", "Ajoutez une 2e pesée pour tracer la courbe."];
+    renderEmptySvg(svgEl, lines);
+    return;
+  }
+
   svgEl.classList.remove("is-empty");
   svgEl.setAttribute("viewBox", "0 0 640 230");
 
   const kgKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "kg");
   const pctKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "pct");
   const kgVals = kgKeys.flatMap(k => series.map(m => getChartMetricValue(m, k)).filter(v => v > 0));
+  if (selectedMetrics.has("weight") && visibleTrendSeries.length) {
+    visibleTrendSeries.forEach(p => {
+      if (p.date >= minDate && p.date <= maxDate && p.trendWeight > 0) {
+        kgVals.push(p.trendWeight);
+      }
+    });
+  }
   const pctVals = pctKeys.flatMap(k => series.map(m => getChartMetricValue(m, k)).filter(v => v > 0));
 
   const hasKg = kgVals.length > 0;
@@ -99,7 +213,11 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   const topY = 36;
   const bottomY = 184;
   const plotH = bottomY - topY;
-  const xFor = i => series.length === 1 ? (leftX + rightX) / 2 : leftX + i * ((rightX - leftX) / (series.length - 1));
+  const plotW = rightX - leftX;
+  const xForDate = dateStr => {
+    const offset = diffDaysYmd(minDate, dateStr);
+    return Number((leftX + (offset / totalSpanDays) * plotW).toFixed(2));
+  };
 
   let minKg = 0;
   let maxKg = 2;
@@ -134,8 +252,8 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
     spanPct = Math.max(2, maxPct - minPct);
   }
 
-  const yKg = v => bottomY - ((v - minKg) / spanKg) * plotH;
-  const yPct = v => bottomY - ((v - minPct) / spanPct) * plotH;
+  const yKg = v => Number((bottomY - ((v - minKg) / spanKg) * plotH).toFixed(2));
+  const yPct = v => Number((bottomY - ((v - minPct) / spanPct) * plotH).toFixed(2));
 
   let grid = `<text x="8" y="22" font-size="10.5" fill="currentColor" opacity="0.65">${hasKg ? "kg" : "%"}</text>`;
   if (dualAxis) {
@@ -180,27 +298,55 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   activeKeys.forEach(key => {
     const meta = CHART_METRICS[key];
     const yFn = meta.axis === "kg" ? yKg : yPct;
+    if (key === "weight") {
+      // Muted raw weight markers with tooltip showing both raw and EWMA trend weight
+      const rawPts = series
+        .filter(m => getChartMetricValue(m, "weight") > 0)
+        .map(m => {
+          const v = getChartMetricValue(m, "weight");
+          const tr = trendByDate.get(m.date);
+          return {
+            x: xForDate(m.date),
+            y: yKg(v),
+            date: m.date,
+            val: v,
+            trendVal: tr ? tr.trendWeight : v
+          };
+        });
+      curvesSvg += rawPts.map(p =>
+        `<circle data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1"><title>${escapeHtml(p.date)} · Poids brut : ${formatDec(p.val, 1)} kg · Tendance EWMA : ${formatDec(p.trendVal, 1)} kg</title></circle>`
+      ).join("");
+
+      // Primary solid EWMA trend curve
+      const trendPts = visibleTrendSeries
+        .filter(p => p.date >= minDate && p.date <= maxDate)
+        .map(p => ({ x: xForDate(p.date), y: yKg(p.trendWeight), date: p.date, raw: p.rawWeight, trend: p.trendWeight }));
+      if (trendPts.length > 1) {
+        curvesSvg += `<polyline data-series="weight-trend" fill="none" stroke="${meta.color}" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="${trendPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+      }
+      return;
+    }
     const allPts = [];
-    series.forEach((m, i) => {
+    series.forEach(m => {
       const v = getChartMetricValue(m, key);
       if (v > 0) {
-        allPts.push({ x: xFor(i), y: yFn(v), date: m.date, val: v });
+        allPts.push({ x: xForDate(m.date), y: yFn(v), date: m.date, val: v });
       }
     });
     if (allPts.length > 1) {
-      curvesSvg += `<polyline fill="none" stroke="${meta.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+      curvesSvg += `<polyline data-series="${escapeHtml(key)}" fill="none" stroke="${meta.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
     }
     curvesSvg += allPts.map(p =>
-      `<circle cx="${p.x}" cy="${p.y}" r="4" fill="${meta.color}"><title>${escapeHtml(p.date)} · ${escapeHtml(meta.label)} : ${formatDec(p.val, 1)} ${escapeHtml(meta.unit)}</title></circle>`
+      `<circle data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}"><title>${escapeHtml(p.date)} · ${escapeHtml(meta.label)} : ${formatDec(p.val, 1)} ${escapeHtml(meta.unit)}</title></circle>`
     ).join("");
   });
 
-  const labelIndices = series.length <= 5
-    ? series.map((_, i) => i)
-    : [0, Math.floor((series.length - 1) / 2), series.length - 1];
-  const dateLabels = labelIndices.map(i =>
-    `<text x="${xFor(i)}" y="210" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(series[i].date)}</text>`
-  ).join("");
+  const includeYear = totalSpanDays > 300;
+  const dateTicks = buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate);
+  const dateLabels = dateTicks.map((t, idx) => {
+    const anchor = idx === 0 ? "start" : (idx === dateTicks.length - 1 ? "end" : "middle");
+    return `<text x="${t.x}" y="210" text-anchor="${anchor}" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(formatAxisDate(t.date, includeYear))}</text>`;
+  }).join("");
 
   svgEl.innerHTML = `${grid}${curvesSvg}${dateLabels}`;
 }

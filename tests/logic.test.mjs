@@ -9,6 +9,8 @@ import {
   validateMealEntry,
   validateMeasureEntry,
   getProfileMusclePct,
+  computeWeightTrendSeries,
+  computeWeightTrendSummary,
   evaluatePhaseTimeline,
   computeTargets
 } from "../js/calculator.js";
@@ -49,7 +51,8 @@ import {
 } from "../js/storage.js";
 import {
   MAX_CALORIE_CHART_BARS,
-  renderCalorieReport
+  renderCalorieReport,
+  renderWeightChart
 } from "../js/charts.js";
 import { addDaysYmd } from "../js/utils.js";
 import {
@@ -478,6 +481,7 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
   }
 });
 
+<<<<<<< HEAD
 test("vendored barcode-detector ponyfill exports BarcodeDetector and setZXingModuleOverrides", async () => {
   const mod = await import("../js/vendor/barcode-detector/pure.js");
   assert.equal(typeof mod.BarcodeDetector, "function");
@@ -782,4 +786,193 @@ test("renderCalorieReport scales linearly for range=all and bounds SVG size", ()
   // At most 2 stacked rects per bucket + 1 selection highlight rect
   assert.ok(rectCount <= MAX_CALORIE_CHART_BARS * 2 + 1, `Expected <= ${MAX_CALORIE_CHART_BARS * 2 + 1} rects, got ${rectCount}`);
   assert.ok(svg4000.innerHTML.includes("<polyline "), "Expected 7-day rolling average polyline");
+});
+
+test("computeWeightTrendSeries handles empty, single-point, same-day deduplication and calendar-gap decay", () => {
+  assert.deepEqual(computeWeightTrendSeries([]), []);
+
+  const single = computeWeightTrendSeries([{ date: "2026-12-01", weight: 84.2 }]);
+  assert.equal(single.length, 1);
+  assert.equal(single[0].rawWeight, 84.2);
+  assert.equal(single[0].trendWeight, 84.2);
+  assert.equal(single[0].count, 1);
+
+  // Multiple weigh-ins on the same date are aggregated into one daily mean
+  const deduped = computeWeightTrendSeries([
+    { date: "2026-12-01", weight: 85.0 },
+    { date: "2026-12-01", weight: 84.0 },
+    { date: "2026-12-02", weight: 83.5 }
+  ]);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].rawWeight, 84.5);
+  assert.equal(deduped[0].trendWeight, 84.5);
+  assert.equal(deduped[0].count, 2);
+  // 1-day step with alpha=0.1: 84.5 + 0.1 * (83.5 - 84.5) = 84.4
+  assert.equal(deduped[1].trendWeight, 84.4);
+
+  // Calendar-gap decay: a 10-day gap applies a larger effective alpha than a 1-day gap
+  const oneDayGap = computeWeightTrendSeries([
+    { date: "2026-12-01", weight: 85.0 },
+    { date: "2026-12-02", weight: 83.0 }
+  ]);
+  const tenDayGap = computeWeightTrendSeries([
+    { date: "2026-12-01", weight: 85.0 },
+    { date: "2026-12-11", weight: 83.0 }
+  ]);
+  const expectedTenDay = Number((85.0 + (1 - Math.pow(0.9, 10)) * (83.0 - 85.0)).toFixed(4));
+  assert.equal(tenDayGap[1].trendWeight, expectedTenDay);
+  assert.ok(tenDayGap[1].trendWeight < oneDayGap[1].trendWeight);
+});
+
+test("computeWeightTrendSummary computes weekly rate when >= 7 days exist and degrades cleanly otherwise", () => {
+  assert.equal(computeWeightTrendSummary([]), null);
+
+  const shortSpan = computeWeightTrendSummary([
+    { date: "2026-12-01", weight: 85.0 },
+    { date: "2026-12-05", weight: 84.4 }
+  ]);
+  assert.equal(shortSpan.weeklyRateKg, null);
+  assert.equal(shortSpan.latestRawWeight, 84.4);
+
+  const steady = [];
+  for (let d = 0; d <= 14; d++) {
+    const day = String(d + 1).padStart(2, "0");
+    steady.push({ date: `2026-12-${day}`, weight: Number((85.0 - d * 0.1).toFixed(1)) });
+  }
+  const summary = computeWeightTrendSummary(steady);
+  assert.ok(summary.weeklyRateKg !== null && summary.weeklyRateKg < -0.3);
+  assert.equal(summary.trendSpanDays, 14);
+});
+
+test("evaluatePhaseTimeline ignores isolated +1.2 kg water spike on day 21", () => {
+  const prof = {
+    configured: true,
+    sex: "male",
+    age: 32,
+    heightCm: 180,
+    weightKg: 86,
+    targetWeightKg: 80,
+    activity: 1.55,
+    trainDays: 3,
+    deficitTrain: 375,
+    deficitOff: 625,
+    protPerKg: 2.0,
+    fatPerKg: 0.8,
+    startDate: "2026-12-01"
+  };
+
+  // 21 days of steady fat loss (~0.1 kg/day), followed by a +1.2 kg water spike on day 21
+  const measures = [];
+  for (let d = 0; d < 21; d++) {
+    const day = String(d + 1).padStart(2, "0");
+    const baseWeight = 86.0 - d * 0.1;
+    const weight = d === 20 ? Number((baseWeight + 1.2).toFixed(1)) : Number(baseWeight.toFixed(1));
+    measures.push({ date: `2026-12-${day}`, weight });
+  }
+
+  const evalRes = evaluatePhaseTimeline({
+    profile: prof,
+    metaPhase: "s1_s3",
+    phaseStartedAt: "2026-12-01",
+    measures,
+    todayYmd: "2026-12-22"
+  });
+  assert.equal(evalRes.isPlateau, false);
+  assert.ok(evalRes.trendKg <= -0.5, `expected negative EWMA trend despite spike, got ${evalRes.trendKg}`);
+  assert.equal(evalRes.suggestion.nextPhase, "plateau1");
+  assert.equal(evalRes.suggestion.urgency, "info");
+});
+
+test("renderWeightChart uses proportional calendar spacing, preserves EWMA across range slices, and handles 0/1-point ranges", () => {
+  const makeMockEl = () => {
+    const classes = new Set();
+    const attrs = {};
+    return {
+      innerHTML: "",
+      attrs,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); }
+    };
+  };
+
+  const prof = { targetWeightKg: 78 };
+
+  // 1-day gap followed by 10-day gap -> proportional horizontal spacing (10x)
+  const svgEl = makeMockEl();
+  const legendEl = makeMockEl();
+  renderWeightChart({
+    svgEl,
+    legendEl,
+    measures: [
+      { date: "2026-12-01", weight: 85.0 },
+      { date: "2026-12-02", weight: 84.8 },
+      { date: "2026-12-12", weight: 83.5 }
+    ],
+    profile: prof,
+    selectedMetrics: new Set(["weight"]),
+    range: "all"
+  });
+  const cxMatches = [...svgEl.innerHTML.matchAll(/data-series="weight-raw"[^>]*cx="([0-9.]+)"/g)].map(m => Number(m[1]));
+  assert.equal(cxMatches.length, 3);
+  const gap1 = cxMatches[1] - cxMatches[0];
+  const gap10 = cxMatches[2] - cxMatches[1];
+  assert.ok(Math.abs((gap10 / gap1) - 10) < 0.05, `expected 10:1 spacing ratio, got ${gap10 / gap1}`);
+  assert.ok(svgEl.innerHTML.includes('data-series="weight-trend"'));
+  assert.ok(legendEl.innerHTML.includes("Tendance EWMA"));
+
+  // Slicing to 7d preserves EWMA calculated from full history (does not reset to raw weight at left edge)
+  const fullMeasures = [];
+  for (let d = 0; d < 20; d++) {
+    const day = String(d + 1).padStart(2, "0");
+    const w = d === 13 ? 85.0 : Number((86.0 - d * 0.1).toFixed(1));
+    fullMeasures.push({ date: `2026-12-${day}`, weight: w });
+  }
+  const expectedFullTrend = computeWeightTrendSeries(fullMeasures);
+  const leftEdgeDate = "2026-12-14"; // 7d window ending 2026-12-20 starts 2026-12-14 (idx 13, raw=85.0)
+  const expectedLeftTrend = expectedFullTrend.find(p => p.date === leftEdgeDate);
+  assert.notEqual(expectedLeftTrend.trendWeight, expectedLeftTrend.rawWeight);
+
+  const svg7d = makeMockEl();
+  const leg7d = makeMockEl();
+  renderWeightChart({
+    svgEl: svg7d,
+    legendEl: leg7d,
+    measures: fullMeasures,
+    profile: prof,
+    selectedMetrics: new Set(["weight"]),
+    range: "7d"
+  });
+  assert.ok(svg7d.innerHTML.includes(`Tendance EWMA : ${expectedLeftTrend.trendWeight.toFixed(1).replace(".", ",")}`) ||
+            svg7d.innerHTML.includes(`Tendance EWMA : ${expectedLeftTrend.trendWeight.toFixed(1)}`));
+
+  // 0 and 1 weigh-in in selected range show clear French empty-state message
+  const svgEmpty = makeMockEl();
+  renderWeightChart({
+    svgEl: svgEmpty,
+    legendEl: makeMockEl(),
+    measures: [],
+    profile: prof,
+    selectedMetrics: new Set(["weight"]),
+    range: "7d"
+  });
+  assert.equal(svgEmpty.classList.contains("is-empty"), true);
+
+  const svgSingle = makeMockEl();
+  renderWeightChart({
+    svgEl: svgSingle,
+    legendEl: makeMockEl(),
+    measures: [
+      { date: "2026-12-01", weight: 85.0 },
+      { date: "2026-12-20", weight: 83.0 }
+    ],
+    profile: prof,
+    selectedMetrics: new Set(["weight"]),
+    range: "7d"
+  });
+  assert.equal(svgSingle.classList.contains("is-empty"), true);
+  assert.ok(svgSingle.innerHTML.includes("1 seule date mesurée"));
 });

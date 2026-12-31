@@ -22,6 +22,7 @@ import {
   getMeasureLeanKg,
   getProfileLeanKg,
   getProfileMusclePct,
+  computeWeightTrendSummary,
   evaluatePhaseTimeline,
   computeTargets
 } from "./calculator.js";
@@ -100,6 +101,7 @@ let lastBackupIso = loadLastBackupIso();
 let isDemoMode = loadDemoModeFlag();
 
 const selectedMetrics = new Set(["weight"]);
+let weightChartRange = "all";
 let calReportRange = "7d";
 let batchDetailsExpanded = true;
 const foodSearchCache = new Map();
@@ -754,7 +756,7 @@ function renderCalculatorPreview(prof) {
   const activeBadge = (id) => metaPhase === id ? ' <span class="recipe-badge accent">Actif</span>' : "";
 
   document.getElementById("metaPlanBody").innerHTML = `
-    <tr${rowCls("s1_s3")}><td><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</td><td class="nums">${formatInt(baseAvg)} kcal/j</td><td>Départ</td><td>Filtrer les variations d'eau initiales, moyenne glissante 14 j</td></tr>
+    <tr${rowCls("s1_s3")}><td><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</td><td class="nums">${formatInt(baseAvg)} kcal/j</td><td>Départ</td><td>Filtrer les variations d'eau initiales, tendance lissée (EWMA) 14 j</td></tr>
     <tr${rowCls("plateau1")}><td><strong>Plateau 1</strong>${activeBadge("plateau1")}</td><td class="nums">-150 à -200 kcal/j (≈ ${formatInt(plateau1Kcal)} kcal)</td><td>14–21 j sans baisse moyenne</td><td>Prélever sur glucides/lipides, garder ${calc.p} g P intouchables</td></tr>
     <tr${rowCls("plateau2")}><td><strong>Plateau 2 (Plancher)</strong>${activeBadge("plateau2")}</td><td class="nums">-150 kcal max</td><td>Vers mi-parcours (~${formatDec(midWeight, 1)} kg)</td><td>Plancher estimé ~${formatInt(floorLow)}–${formatInt(floorHigh)} kcal/j</td></tr>
     <tr${rowCls("diet_break")}><td><strong>Diet break (S8–S10)</strong>${activeBadge("diet_break")}</td><td class="nums">${formatInt(breakLow)}–${formatInt(breakHigh)} kcal/j</td><td>Fatigue / chute du NEAT ou des perfs</td><td>7–14 j à maintenance</td></tr>
@@ -1896,18 +1898,25 @@ function renderMeasureSummary() {
   const profMuscle = getProfileMusclePct(profile);
   const profLean = getProfileLeanKg(profile);
 
+  const trendSummary = computeWeightTrendSummary(chrono);
   const lastW = chrono.length ? chrono[chrono.length - 1].weight : (hasProfWeight ? profile.weightKg : null);
-  const firstW = chrono.length ? chrono[0].weight : null;
+  const displayWeight = trendSummary ? trendSummary.latestTrendWeight : lastW;
+  const weightLabel = trendSummary ? "Poids (tendance)" : "Poids";
   let wSub = "aucune donnée";
-  if (chrono.length) {
-    const parts = [];
-    if (chrono.length >= 2) parts.push(`${fmtSignedDelta(lastW - firstW, "kg")} vs début`);
-    else if (hasProfWeight) parts.push(`${fmtSignedDelta(lastW - profile.weightKg, "kg")} vs profil`);
+  if (trendSummary) {
+    const parts = [`Brut ${formatDec(trendSummary.latestRawWeight, 1)} kg`];
+    if (trendSummary.weeklyRateKg !== null) {
+      parts.push(`${fmtSignedDelta(trendSummary.weeklyRateKg, "kg/sem")}`);
+    } else if (chrono.length >= 2) {
+      parts.push(`${fmtSignedDelta(lastW - chrono[0].weight, "kg")} vs début`);
+    } else if (hasProfWeight) {
+      parts.push(`${fmtSignedDelta(lastW - profile.weightKg, "kg")} vs profil`);
+    }
     if (hasTargetWeight) {
-      const rem = lastW - profile.targetWeightKg;
+      const rem = trendSummary.latestTrendWeight - profile.targetWeightKg;
       parts.push(rem > 0.05 ? `reste ${formatDec(rem, 1)} kg` : "objectif atteint");
     }
-    wSub = parts.length ? parts.join(" · ") : "1re pesée enregistrée";
+    wSub = parts.join(" · ");
   } else if (hasProfWeight) {
     wSub = hasTargetWeight ? `Réf. profil · cible ${formatDec(profile.targetWeightKg, 1)} kg` : "Réf. profil";
   }
@@ -1952,8 +1961,8 @@ function renderMeasureSummary() {
 
   gridEl.innerHTML = `
     <div class="stat-box">
-      <div class="muted">Poids</div>
-      <div class="kpi-sm nums" style="color:var(--accent)">${lastW !== null ? formatDec(lastW, 1) + " kg" : "—"}</div>
+      <div class="muted">${escapeHtml(weightLabel)}</div>
+      <div class="kpi-sm nums" style="color:var(--accent)">${displayWeight !== null ? formatDec(displayWeight, 1) + " kg" : "—"}</div>
       <div class="muted nums">${escapeHtml(wSub)}</div>
     </div>
     <div class="stat-box">
@@ -2004,9 +2013,30 @@ function renderChart() {
     legendEl: document.getElementById("chartLegend"),
     measures,
     profile,
-    selectedMetrics
+    selectedMetrics,
+    range: weightChartRange
   });
 }
+
+function syncWeightRangePills() {
+  const container = document.getElementById("weightRangePills");
+  if (!container) return;
+  container.querySelectorAll("[data-weight-range]").forEach(btn => {
+    const isActive = btn.dataset.weightRange === weightChartRange;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+document.getElementById("weightRangePills").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-weight-range]");
+  if (!btn) return;
+  const next = btn.dataset.weightRange;
+  if (next !== "7d" && next !== "14d" && next !== "30d" && next !== "all") return;
+  weightChartRange = next;
+  syncWeightRangePills();
+  renderChart();
+});
 
 function syncChartMetricPills() {
   document.querySelectorAll("#chartMetricPills .pill").forEach(x => {
@@ -2387,6 +2417,7 @@ async function initAppState() {
   if (logDateEl && !logDateEl.value) logDateEl.value = lastKnownTodayYmd;
   syncPhasePills();
   syncChartMetricPills();
+  syncWeightRangePills();
   syncCalRangePills();
   reloadFromStorage(false);
   switchTab("dash", false);
