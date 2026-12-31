@@ -115,10 +115,14 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const focusedId = await page.evaluate(() => document.activeElement?.getAttribute("data-step-id"));
   assert.equal(focusedId, stepId, `[${label}] expected checkbox focus to remain preserved`);
 
-  // 7. Measures & multi-curve chart
+  // 7. Measures & multi-curve chart + profile musclePct field
+  await page.click(`[data-tab="meta"] >> visible=true`);
+  assert.equal(await page.locator("#pMuscle").count(), 1, `[${label}] expected #pMuscle in profile calculator`);
   await page.click(`[data-tab="measures"] >> visible=true`);
+  assert.equal(await page.locator("#measureSummaryGrid .stat-box").count(), 4, `[${label}] expected 4 summary cards`);
+  await page.click('#chartMetricPills [data-metric="muscle"]');
   await page.click('#chartMetricPills [data-metric="lean"]');
-  assert.ok((await page.locator("#weightChart polyline").count()) >= 2, `[${label}] expected >=2 chart curves`);
+  assert.ok((await page.locator("#weightChart polyline").count()) >= 3, `[${label}] expected >=3 chart curves`);
 
   // 8. Backup round-trip (UI export button timestamp + wipe + paste restore)
   await page.click(`[data-tab="backup"] >> visible=true`);

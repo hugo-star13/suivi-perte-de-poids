@@ -20,6 +20,8 @@ import {
   validateProfile,
   validateMeasureEntry,
   getMeasureLeanKg,
+  getProfileLeanKg,
+  getProfileMusclePct,
   computeTargets
 } from "./calculator.js";
 import {
@@ -569,6 +571,7 @@ function fillProfileForm(prof) {
   document.getElementById("pWeight").value = prof.weightKg === null ? "" : prof.weightKg;
   document.getElementById("pTargetWeight").value = prof.targetWeightKg === null ? "" : prof.targetWeightKg;
   document.getElementById("pBodyFat").value = prof.bodyFatPct === null ? "" : prof.bodyFatPct;
+  document.getElementById("pMuscle").value = (prof.musclePct === null || prof.musclePct === undefined) ? "" : prof.musclePct;
   document.getElementById("pLeanMass").value = prof.leanMassKg === null ? "" : prof.leanMassKg;
   document.getElementById("pUseKatch").checked = Boolean(prof.useKatch);
   document.getElementById("pActivity").value = String(prof.activity);
@@ -595,6 +598,7 @@ function readProfileForm(markConfigured) {
     weightKg: optVal("pWeight"),
     targetWeightKg: optVal("pTargetWeight"),
     bodyFatPct: optVal("pBodyFat"),
+    musclePct: optVal("pMuscle"),
     leanMassKg: optVal("pLeanMass"),
     useKatch: document.getElementById("pUseKatch").checked,
     activity: document.getElementById("pActivity").value,
@@ -687,7 +691,7 @@ function updateLiveCalculatorPreview(isUserInput = false) {
   }
 }
 
-["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pBodyFat", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff", "pProtPerKg", "pFatPerKg"]
+["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pBodyFat", "pMuscle", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff", "pProtPerKg", "pFatPerKg"]
   .forEach(id => {
     const el = document.getElementById(id);
     el.addEventListener("input", () => updateLiveCalculatorPreview(true));
@@ -703,6 +707,7 @@ document.getElementById("useLastWeightBtn").addEventListener("click", () => {
   const last = series[series.length - 1];
   document.getElementById("pWeight").value = last.weight.toFixed(1);
   if (last.fat > 0) document.getElementById("pBodyFat").value = last.fat.toFixed(1);
+  document.getElementById("pMuscle").value = last.muscle > 0 ? last.muscle.toFixed(1) : "";
   document.getElementById("pLeanMass").value = last.lean > 0 ? last.lean.toFixed(1) : "";
   updateLiveCalculatorPreview(true);
   toast("Dernière pesée reprise");
@@ -741,6 +746,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       renderBackupMeta();
     }
     renderMeals();
+    renderMeasureSummary();
     renderChart();
     toast("Profil enregistré et appliqué");
   } catch (err) {
@@ -779,6 +785,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     renderBackupMeta();
   }
   renderMeals();
+  renderMeasureSummary();
   renderChart();
   toast("Profil réinitialisé");
 });
@@ -1740,8 +1747,103 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
 // ---------------------------------------------------------------------------
 // Measures & Multi-Curve Chart
 // ---------------------------------------------------------------------------
+function fmtSignedDelta(delta, unit) {
+  const rounded = Number(delta.toFixed(1));
+  if (Math.abs(rounded) < 0.05) return `±0,0 ${unit}`;
+  return `${rounded > 0 ? "+" : ""}${formatDec(rounded, 1)} ${unit}`;
+}
+
+function renderMeasureSummary() {
+  const gridEl = document.getElementById("measureSummaryGrid");
+  if (!gridEl) return;
+  const chrono = getMeasuresChronological();
+  const hasProfWeight = typeof profile.weightKg === "number" && profile.weightKg > 0;
+  const hasTargetWeight = typeof profile.targetWeightKg === "number" && profile.targetWeightKg > 0;
+  const profFat = typeof profile.bodyFatPct === "number" && profile.bodyFatPct > 0 ? profile.bodyFatPct : null;
+  const profMuscle = getProfileMusclePct(profile);
+  const profLean = getProfileLeanKg(profile);
+
+  const lastW = chrono.length ? chrono[chrono.length - 1].weight : (hasProfWeight ? profile.weightKg : null);
+  const firstW = chrono.length ? chrono[0].weight : null;
+  let wSub = "aucune donnée";
+  if (chrono.length) {
+    const parts = [];
+    if (chrono.length >= 2) parts.push(`${fmtSignedDelta(lastW - firstW, "kg")} vs début`);
+    else if (hasProfWeight) parts.push(`${fmtSignedDelta(lastW - profile.weightKg, "kg")} vs profil`);
+    if (hasTargetWeight) {
+      const rem = lastW - profile.targetWeightKg;
+      parts.push(rem > 0.05 ? `reste ${formatDec(rem, 1)} kg` : "objectif atteint");
+    }
+    wSub = parts.length ? parts.join(" · ") : "1re pesée enregistrée";
+  } else if (hasProfWeight) {
+    wSub = hasTargetWeight ? `Réf. profil · cible ${formatDec(profile.targetWeightKg, 1)} kg` : "Réf. profil";
+  }
+
+  const musRows = chrono.filter(m => m.muscle > 0);
+  const lastMus = musRows.length ? musRows[musRows.length - 1] : null;
+  const musVal = lastMus ? lastMus.muscle : profMuscle;
+  const musWeightRef = lastMus ? lastMus.weight : (hasProfWeight ? profile.weightKg : null);
+  let musSub = "renseignez % muscle";
+  if (lastMus) {
+    const parts = [];
+    if (musWeightRef) parts.push(`≈ ${formatDec((musWeightRef * lastMus.muscle) / 100, 1)} kg`);
+    if (musRows.length >= 2) parts.push(`${fmtSignedDelta(lastMus.muscle - musRows[0].muscle, "pt")}`);
+    else if (profMuscle !== null) parts.push(`${fmtSignedDelta(lastMus.muscle - profMuscle, "pt")} vs profil`);
+    musSub = parts.join(" · ");
+  } else if (profMuscle !== null) {
+    musSub = musWeightRef ? `Réf. profil · ≈ ${formatDec((musWeightRef * profMuscle) / 100, 1)} kg` : "Réf. profil";
+  }
+
+  const fatRows = chrono.filter(m => m.fat > 0);
+  const lastFat = fatRows.length ? fatRows[fatRows.length - 1] : null;
+  const fatVal = lastFat ? lastFat.fat : profFat;
+  let fatSub = "optionnel";
+  if (lastFat) {
+    if (fatRows.length >= 2) fatSub = `${fmtSignedDelta(lastFat.fat - fatRows[0].fat, "pt")} vs début`;
+    else if (profFat !== null) fatSub = `${fmtSignedDelta(lastFat.fat - profFat, "pt")} vs profil`;
+    else fatSub = "dernière pesée";
+  } else if (profFat !== null) {
+    fatSub = "Réf. profil";
+  }
+
+  const leanRows = chrono.map(m => ({ val: getMeasureLeanKg(m) })).filter(x => x.val > 0);
+  const lastLean = leanRows.length ? leanRows[leanRows.length - 1].val : profLean;
+  let leanSub = "auto si MG % saisie";
+  if (leanRows.length) {
+    if (leanRows.length >= 2) leanSub = `${fmtSignedDelta(lastLean - leanRows[0].val, "kg")} vs début`;
+    else if (profLean !== null) leanSub = `${fmtSignedDelta(lastLean - profLean, "kg")} vs profil`;
+    else leanSub = "dernière pesée";
+  } else if (profLean !== null) {
+    leanSub = "Réf. profil";
+  }
+
+  gridEl.innerHTML = `
+    <div class="stat-box">
+      <div class="muted">Poids</div>
+      <div class="kpi-sm nums" style="color:var(--accent)">${lastW !== null ? formatDec(lastW, 1) + " kg" : "—"}</div>
+      <div class="muted nums">${escapeHtml(wSub)}</div>
+    </div>
+    <div class="stat-box">
+      <div class="muted">Masse musculaire</div>
+      <div class="kpi-sm nums" style="color:var(--protein)">${musVal !== null ? formatDec(musVal, 1) + " %" : "—"}</div>
+      <div class="muted nums">${escapeHtml(musSub)}</div>
+    </div>
+    <div class="stat-box">
+      <div class="muted">Masse grasse</div>
+      <div class="kpi-sm nums" style="color:var(--fat)">${fatVal !== null ? formatDec(fatVal, 1) + " %" : "—"}</div>
+      <div class="muted nums">${escapeHtml(fatSub)}</div>
+    </div>
+    <div class="stat-box">
+      <div class="muted">Masse maigre</div>
+      <div class="kpi-sm nums" style="color:var(--carb)">${lastLean !== null ? formatDec(lastLean, 1) + " kg" : "—"}</div>
+      <div class="muted nums">${escapeHtml(leanSub)}</div>
+    </div>
+  `;
+}
+
 function renderMeasuresTable() {
   ensureMeasureIds();
+  renderMeasureSummary();
   const sorted = [...measures].sort((a, b) => b.date.localeCompare(a.date));
   if (!sorted.length) {
     document.getElementById("measureTable").innerHTML =

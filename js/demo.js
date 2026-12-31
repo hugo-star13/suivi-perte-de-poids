@@ -14,6 +14,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
     weightKg: 84.0,
     targetWeightKg: 78.0,
     bodyFatPct: 21.0,
+    musclePct: 41.5,
     leanMassKg: 66.4,
     useKatch: true,
     activity: 1.55,

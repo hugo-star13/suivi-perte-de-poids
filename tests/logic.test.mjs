@@ -6,6 +6,7 @@ import {
   validateProfile,
   validateMealEntry,
   validateMeasureEntry,
+  getProfileMusclePct,
   computeTargets
 } from "../js/calculator.js";
 import {
@@ -226,6 +227,31 @@ test("computeTargets clamps calories at 1200 kcal floor on extreme deficit", () 
   assert.equal(res.kcalTrain, 1200);
   assert.equal(res.kcalOff, 1200);
   assert.equal(res.kcalAvg, 1200);
+});
+
+test("validateProfile accepts optional musclePct and enforces bounds", () => {
+  const base = {
+    sex: "male",
+    age: 30,
+    heightCm: 180,
+    weightKg: 82,
+    targetWeightKg: 76,
+    activity: 1.55,
+    trainDays: 3,
+    deficitTrain: 350,
+    deficitOff: 600,
+    protPerKg: 2.0,
+    fatPerKg: 0.8
+  };
+  const withMuscle = validateProfile({ ...base, musclePct: 44.5 }, true);
+  assert.equal(withMuscle.musclePct, 44.5);
+  assert.equal(getProfileMusclePct(withMuscle), 44.5);
+
+  const withoutMuscle = validateProfile(base, true);
+  assert.equal(withoutMuscle.musclePct, null);
+  assert.equal(getProfileMusclePct(withoutMuscle), null);
+
+  assert.throws(() => validateProfile({ ...base, musclePct: 120 }, true), /Masse musculaire/);
 });
 
 test("validateProfile infers configured=true for legacy complete bio profiles", () => {

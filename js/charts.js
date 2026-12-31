@@ -7,7 +7,7 @@ import {
   diffDaysYmd,
   getTodayYmd
 } from "./utils.js";
-import { computeTargets, getProfileLeanKg, getChartMetricValue } from "./calculator.js";
+import { computeTargets, getProfileLeanKg, getProfileMusclePct, getChartMetricValue } from "./calculator.js";
 
 export const CHART_METRICS = {
   weight: { label: "Poids", unit: "kg", axis: "kg", color: "var(--accent)" },
@@ -18,7 +18,7 @@ export const CHART_METRICS = {
 
 export const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
 
-function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg) {
+function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
   const items = activeKeys.map(k => {
     const meta = CHART_METRICS[k];
     const vals = allSeries.map(m => getChartMetricValue(m, k)).filter(v => v > 0);
@@ -27,6 +27,9 @@ function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, pro
   });
   if (selectedMetrics.has("lean") && profileLeanKg !== null) {
     items.push(`<span class="legend-item"><span class="nums">Réf. LBM : ${escapeHtml(formatDec(profileLeanKg, 1))} kg</span></span>`);
+  }
+  if (selectedMetrics.has("muscle") && profileMusclePct !== null) {
+    items.push(`<span class="legend-item"><span class="nums">Réf. Muscle : ${escapeHtml(formatDec(profileMusclePct, 1))} %</span></span>`);
   }
   legendEl.innerHTML = items.join("");
 }
@@ -46,14 +49,23 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   const allSeries = [...measures].sort((a, b) => a.date.localeCompare(b.date));
   const series = allSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
   const profileLeanKg = selectedMetrics.has("lean") ? getProfileLeanKg(profile) : null;
+  const profileMusclePct = selectedMetrics.has("muscle") ? getProfileMusclePct(profile) : null;
 
-  renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg);
+  renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct);
 
   if (!series.length) {
     if (activeKeys.length === 1 && activeKeys[0] === "lean") {
       const lines = ["Renseignez la masse maigre (kg) ou la MG (%)", "dans vos pesées pour afficher la courbe."];
       if (profileLeanKg !== null) {
         lines.push(`(Réf. profil : ${formatDec(profileLeanKg, 1)} kg)`);
+      }
+      renderEmptySvg(svgEl, lines);
+      return;
+    }
+    if (activeKeys.length === 1 && activeKeys[0] === "muscle") {
+      const lines = ["Renseignez la masse musculaire (%)", "dans vos pesées pour afficher la courbe."];
+      if (profileMusclePct !== null) {
+        lines.push(`(Réf. profil : ${formatDec(profileMusclePct, 1)} %)`);
       }
       renderEmptySvg(svgEl, lines);
       return;
@@ -105,9 +117,14 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   let minPct = 0;
   let maxPct = 2;
   let spanPct = 2;
+  const hasMuscleRef = selectedMetrics.has("muscle") && hasPct && profileMusclePct !== null;
   if (hasPct) {
     minPct = Math.floor(Math.min(...pctVals) - 1);
     maxPct = Math.ceil(Math.max(...pctVals) + 1);
+    if (hasMuscleRef) {
+      minPct = Math.floor(Math.min(minPct, profileMusclePct - 1));
+      maxPct = Math.ceil(Math.max(maxPct, profileMusclePct + 1));
+    }
     spanPct = Math.max(2, maxPct - minPct);
   }
 
@@ -145,6 +162,12 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
     const refLabel = `Réf. LBM ${formatDec(profileLeanKg, 1)} kg`;
     grid += `<line x1="${leftX}" y1="${yRef}" x2="${rightX}" y2="${yRef}" stroke="var(--carb)" stroke-dasharray="4,4" stroke-width="1.4" opacity="0.85" />
              <text x="${leftX + 4}" y="${Math.max(14, yRef - 5)}" text-anchor="start" font-size="10.5" fill="var(--carb)">${escapeHtml(refLabel)}</text>`;
+  }
+  if (hasMuscleRef) {
+    const yMusRef = yPct(profileMusclePct);
+    const musLabel = `Réf. Muscle ${formatDec(profileMusclePct, 1)} %`;
+    grid += `<line x1="${leftX}" y1="${yMusRef}" x2="${rightX}" y2="${yMusRef}" stroke="var(--protein)" stroke-dasharray="4,4" stroke-width="1.4" opacity="0.85" />
+             <text x="${dualAxis ? rightX - 4 : leftX + 4}" y="${Math.max(14, yMusRef - 5)}" text-anchor="${dualAxis ? "end" : "start"}" font-size="10.5" fill="var(--protein)">${escapeHtml(musLabel)}</text>`;
   }
 
   let curvesSvg = "";

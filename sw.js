@@ -1,4 +1,4 @@
-const CACHE_NAME = "suivi-poids-v2";
+const CACHE_NAME = "suivi-poids-v3";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

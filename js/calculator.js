@@ -8,6 +8,7 @@ export const DEFAULT_PROFILE = {
   weightKg: null,
   targetWeightKg: null,
   bodyFatPct: null,
+  musclePct: null,
   leanMassKg: null,
   useKatch: false,
   activity: 1.55,
@@ -99,6 +100,7 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   }
 
   const bodyFatPct = parseOptionalBound(raw.bodyFatPct, 3, 65, "Masse grasse (%)");
+  const musclePct = parseOptionalBound(raw.musclePct, 5, 95, "Masse musculaire (%)");
 
   const leanMassKg = parseOptionalBound(raw.leanMassKg, 20, 200, "Masse maigre (kg)");
   if (leanMassKg !== null && weightKg !== null && leanMassKg >= weightKg) {
@@ -157,6 +159,7 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     weightKg,
     targetWeightKg,
     bodyFatPct,
+    musclePct,
     leanMassKg,
     useKatch: Boolean(raw.useKatch),
     activity,
@@ -245,6 +248,11 @@ export function getProfileLeanKg(prof) {
     return Number((prof.weightKg * (1 - prof.bodyFatPct / 100)).toFixed(1));
   }
   return null;
+}
+
+export function getProfileMusclePct(prof) {
+  if (!prof || typeof prof.musclePct !== "number" || !Number.isFinite(prof.musclePct)) return null;
+  return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
 }
 
 export function getChartMetricValue(m, metric) {
