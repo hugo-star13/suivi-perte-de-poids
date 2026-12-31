@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   DEFAULT_PROFILE,
+  MAX_MEAL_NAME_LEN,
+  MAX_ENTRY_ID_LEN,
   validateProfile,
   validateMealEntry,
   validateMeasureEntry,
@@ -22,15 +24,34 @@ import {
   parseQtyWithUnit,
   computeFoodMacros,
   normalizeOffProduct,
+  normalizeSavedFood,
   upsertSavedFood,
   toggleFavoriteFood,
-  MAX_SAVED_FOODS
+  MAX_SAVED_FOODS,
+  MAX_FOOD_NAME_LEN,
+  MAX_FOOD_BRAND_LEN,
+  MAX_FOOD_CODE_LEN,
+  MAX_FOOD_UNIT_LABEL_LEN,
+  MAX_FOOD_UNITS
 } from "../js/off.js";
 import {
+  STORAGE_KEYS,
+  MAX_BACKUP_BYTES,
+  MAX_BACKUP_MEALS,
+  MAX_BACKUP_MEASURES,
+  MAX_BACKUP_CHECKED_STEPS,
+  MAX_BACKUP_SAVED_FOODS,
+  getUtf8ByteLength,
+  persistAllState,
   buildBackupObject,
   validateBackupObject,
   shouldRemindBackup
 } from "../js/storage.js";
+import {
+  MAX_CALORIE_CHART_BARS,
+  renderCalorieReport
+} from "../js/charts.js";
+import { addDaysYmd } from "../js/utils.js";
 import {
   encryptBackupPayload,
   decryptBackupPayload,
@@ -539,4 +560,226 @@ test("scanner releases camera stream and falls back to manual EAN when local WAS
     globalThis.HTMLElement = origHTMLElement;
     globalThis.fetch = origFetch;
   }
+});
+
+test("validateBackupObject enforces collection bounds including 6 MB synthetic payload", () => {
+  const meals20000 = Array.from({ length: 20000 }, (_, i) => ({
+    id: `ml_${i}`,
+    date: "2026-12-01",
+    name: `Repas ${i}`,
+    kcal: 500,
+    p: 30,
+    l: 15,
+    g: 50,
+    source: "plan"
+  }));
+  const measures5000 = Array.from({ length: 5000 }, (_, i) => ({
+    id: `m_${i}`,
+    date: "2026-12-01",
+    weight: 80
+  }));
+  const steps50000 = {};
+  for (let i = 0; i < 50000; i++) steps50000[`step_${i}`] = true;
+  const foods500 = Array.from({ length: 500 }, (_, i) => ({
+    code: `ean_${i}`,
+    name: `Food ${i}`,
+    brand: "Brand",
+    kcal100: 150,
+    prot100: 10,
+    fat100: 5,
+    carb100: 20,
+    units: [{ id: "g", label: "g", gramsPerUnit: 1, metricUnit: "g", defaultQty: 100, isMetric: true }]
+  }));
+
+  const oversizedBackup = {
+    app: "plan-alimentaire-seche",
+    version: 2,
+    data: { meals: meals20000, measures: measures5000, checkedSteps: steps50000, savedFoods: foods500 }
+  };
+  assert.ok(getUtf8ByteLength(JSON.stringify(oversizedBackup)) > MAX_BACKUP_BYTES);
+  assert.throws(() => validateBackupObject(oversizedBackup), /Trop de repas/);
+
+  // Individual collection bounds
+  const overMeasures = Array.from({ length: MAX_BACKUP_MEASURES + 1 }, (_, i) => ({
+    id: `m_${i}`,
+    date: "2026-12-01",
+    weight: 80
+  }));
+  assert.throws(
+    () => validateBackupObject({ app: "plan-alimentaire-seche", version: 2, data: { meals: [], measures: overMeasures } }),
+    /Trop de mesures/
+  );
+
+  const overSteps = {};
+  for (let i = 0; i <= MAX_BACKUP_CHECKED_STEPS; i++) overSteps[`k_${i}`] = true;
+  assert.throws(
+    () => validateBackupObject({ app: "plan-alimentaire-seche", version: 2, data: { meals: [], measures: [], checkedSteps: overSteps } }),
+    /Trop d'étapes cochées/
+  );
+
+  const overFoods = foods500.slice(0, MAX_BACKUP_SAVED_FOODS + 1);
+  assert.throws(
+    () => validateBackupObject({ app: "plan-alimentaire-seche", version: 2, data: { meals: [], measures: [], savedFoods: overFoods } }),
+    /Trop d'aliments enregistrés/
+  );
+});
+
+test("entry validators and normalizeSavedFood enforce string and unit length caps", () => {
+  assert.throws(
+    () => validateMealEntry({ name: "a".repeat(MAX_MEAL_NAME_LEN + 1), kcal: 300, date: "2026-12-01" }),
+    /Nom trop long/
+  );
+  assert.throws(
+    () => validateMealEntry({ id: "i".repeat(MAX_ENTRY_ID_LEN + 1), name: "Poulet", kcal: 300, date: "2026-12-01" }),
+    /Identifiant trop long/
+  );
+  assert.throws(
+    () => validateMeasureEntry({ id: "i".repeat(MAX_ENTRY_ID_LEN + 1), date: "2026-12-01", weight: 80 }),
+    /Identifiant trop long/
+  );
+
+  const hugeFood = {
+    code: "1".repeat(MAX_FOOD_CODE_LEN + 20),
+    name: "N".repeat(MAX_FOOD_NAME_LEN + 20),
+    brand: "B".repeat(MAX_FOOD_BRAND_LEN + 20),
+    kcal100: 120,
+    units: Array.from({ length: MAX_FOOD_UNITS + 5 }, (_, i) => ({
+      id: `u_${i}`,
+      label: "L".repeat(MAX_FOOD_UNIT_LABEL_LEN + 20),
+      gramsPerUnit: 10,
+      metricUnit: "g",
+      defaultQty: 1,
+      isMetric: false
+    }))
+  };
+
+  // Non-strict mode clamps safely
+  const clamped = normalizeSavedFood(hugeFood);
+  assert.equal(clamped.name.length, MAX_FOOD_NAME_LEN);
+  assert.equal(clamped.brand.length, MAX_FOOD_BRAND_LEN);
+  assert.equal(clamped.code.length, MAX_FOOD_CODE_LEN);
+  assert.equal(clamped.units.length, MAX_FOOD_UNITS);
+  assert.equal(clamped.units[0].label.length, MAX_FOOD_UNIT_LABEL_LEN);
+
+  // Strict mode (used in validateBackupObject) throws
+  assert.throws(() => normalizeSavedFood(hugeFood, { strict: true }), /Nom d'aliment trop long/);
+  assert.throws(
+    () => validateBackupObject({
+      app: "plan-alimentaire-seche",
+      version: 2,
+      data: { meals: [], measures: [], savedFoods: [{ ...hugeFood, name: "OK", brand: "OK", code: "123" }] }
+    }),
+    /Trop d'unités/
+  );
+});
+
+test("persistAllState reports QuotaExceededError failures via return status", () => {
+  const origLocalStorage = globalThis.localStorage;
+  const store = new Map();
+  let failOnKey = STORAGE_KEYS.checkedSteps;
+
+  globalThis.localStorage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      if (k === failOnKey) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      store.set(k, String(v));
+    },
+    removeItem: k => { store.delete(k); }
+  };
+
+  try {
+    const snap = createDemoSnapshot("2026-12-31");
+    const failedRes = persistAllState(snap);
+    assert.equal(failedRes.ok, false);
+    assert.deepEqual(failedRes.failedKeys, [STORAGE_KEYS.checkedSteps]);
+
+    failOnKey = null;
+    const okRes = persistAllState(snap);
+    assert.equal(okRes.ok, true);
+    assert.deepEqual(okRes.failedKeys, []);
+  } finally {
+    if (origLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = origLocalStorage;
+  }
+});
+
+test("renderCalorieReport scales linearly for range=all and bounds SVG size", () => {
+  const makeEl = () => ({
+    innerHTML: "",
+    classList: { add() {}, remove() {} },
+    setAttribute() {}
+  });
+  const makeMeals = count => Array.from({ length: count }, (_, i) => ({
+    id: `ml_${i}`,
+    date: addDaysYmd("2015-01-01", i),
+    name: "Repas",
+    kcal: 1800 + (i % 400),
+    p: 150,
+    l: 60,
+    g: 160,
+    source: i % 3 === 0 ? "extra" : "plan"
+  }));
+
+  const meals1000 = makeMeals(1000);
+  const meals4000 = makeMeals(4000);
+  const selected1000 = meals1000[meals1000.length - 1].date;
+  const selected4000 = meals4000[meals4000.length - 1].date;
+
+  // Warmup
+  renderCalorieReport({
+    splitWrapEl: makeEl(),
+    statsEl: makeEl(),
+    legendEl: makeEl(),
+    svgEl: makeEl(),
+    meals: meals1000,
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate: selected1000,
+    range: "all"
+  });
+
+  const svg1000 = makeEl();
+  const t0 = performance.now();
+  renderCalorieReport({
+    splitWrapEl: makeEl(),
+    statsEl: makeEl(),
+    legendEl: makeEl(),
+    svgEl: svg1000,
+    meals: meals1000,
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate: selected1000,
+    range: "all"
+  });
+  const dt1000 = performance.now() - t0;
+
+  const svg4000 = makeEl();
+  const t1 = performance.now();
+  renderCalorieReport({
+    splitWrapEl: makeEl(),
+    statsEl: makeEl(),
+    legendEl: makeEl(),
+    svgEl: svg4000,
+    meals: meals4000,
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate: selected4000,
+    range: "all"
+  });
+  const dt4000 = performance.now() - t1;
+
+  // 4,000 dates should remain fast and linear (well under 150 ms and bounded SVG size)
+  assert.ok(dt4000 < 150, `Expected 4000-day render < 150ms, got ${dt4000.toFixed(1)}ms (1000-day: ${dt1000.toFixed(1)}ms)`);
+  assert.ok(svg4000.innerHTML.length < 150000, `Expected bounded SVG HTML, got ${svg4000.innerHTML.length} chars`);
+  const rectCount = (svg4000.innerHTML.match(/<rect /g) || []).length;
+  // At most 2 stacked rects per bucket + 1 selection highlight rect
+  assert.ok(rectCount <= MAX_CALORIE_CHART_BARS * 2 + 1, `Expected <= ${MAX_CALORIE_CHART_BARS * 2 + 1} rects, got ${rectCount}`);
+  assert.ok(svg4000.innerHTML.includes("<polyline "), "Expected 7-day rolling average polyline");
 });
