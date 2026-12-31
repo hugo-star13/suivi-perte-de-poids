@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_PROFILE,
@@ -456,3 +459,60 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     globalThis.fetch = origFetch;
   }
 });
+
+test("index.html defines a restrictive Content-Security-Policy meta tag", () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const indexHtml = fs.readFileSync(path.resolve(testDir, "..", "index.html"), "utf8");
+
+  const charsetIdx = indexHtml.indexOf('<meta charset="UTF-8"');
+  const cspMatch = indexHtml.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"\s*\/?>/i);
+  assert.ok(cspMatch, "Expected <meta http-equiv=\"Content-Security-Policy\"> in index.html");
+  assert.ok(charsetIdx !== -1 && cspMatch.index > charsetIdx, "CSP meta tag should appear after <meta charset=\"UTF-8\">");
+
+  const firstLinkIdx = indexHtml.indexOf("<link ");
+  const firstScriptIdx = indexHtml.indexOf("<script ");
+  if (firstLinkIdx !== -1) assert.ok(cspMatch.index < firstLinkIdx, "CSP meta tag should precede <link> tags");
+  if (firstScriptIdx !== -1) assert.ok(cspMatch.index < firstScriptIdx, "CSP meta tag should precede <script> tags");
+
+  const directives = new Map();
+  for (const part of cspMatch[1].split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const [name, ...values] = trimmed.split(/\s+/);
+    directives.set(name.toLowerCase(), values);
+  }
+
+  assert.deepEqual(directives.get("default-src"), ["'self'"]);
+
+  const scriptSrc = directives.get("script-src") || [];
+  assert.ok(scriptSrc.includes("'self'"), "script-src must include 'self'");
+  assert.ok(scriptSrc.includes("https://cdn.jsdelivr.net"), "script-src must allow jsdelivr for barcode ponyfill");
+  assert.ok(!scriptSrc.includes("'unsafe-inline'"), "script-src must not allow 'unsafe-inline'");
+  assert.ok(!scriptSrc.includes("'unsafe-eval'"), "script-src must not allow 'unsafe-eval'");
+
+  const styleSrc = directives.get("style-src") || [];
+  assert.ok(styleSrc.includes("'self'"), "style-src must include 'self'");
+  assert.ok(styleSrc.includes("'unsafe-inline'"), "style-src must allow existing inline style attributes");
+
+  const imgSrc = directives.get("img-src") || [];
+  assert.ok(imgSrc.includes("'self'") && imgSrc.includes("data:") && imgSrc.includes("blob:"));
+
+  const connectSrc = directives.get("connect-src") || [];
+  for (const origin of [
+    "'self'",
+    "https://api.github.com",
+    "https://gist.githubusercontent.com",
+    "https://world.openfoodfacts.org",
+    "https://search.openfoodfacts.org",
+    "https://cdn.jsdelivr.net"
+  ]) {
+    assert.ok(connectSrc.includes(origin), `connect-src must include ${origin}`);
+  }
+
+  assert.deepEqual(directives.get("object-src"), ["'none'"]);
+  assert.deepEqual(directives.get("base-uri"), ["'self'"]);
+  assert.deepEqual(directives.get("form-action"), ["'self'"]);
+  assert.deepEqual(directives.get("worker-src"), ["'self'"]);
+  assert.equal(directives.has("frame-ancestors"), false, "frame-ancestors is ignored in <meta> CSP tags");
+});
+
