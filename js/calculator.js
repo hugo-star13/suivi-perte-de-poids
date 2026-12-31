@@ -264,14 +264,16 @@ export function getProfileMusclePct(prof) {
   return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
 }
 
-export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], todayYmd = getTodayYmd() }) {
+export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], measuresSorted = false, todayYmd = getTodayYmd() }) {
   if (!profile || !profile.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
     return null;
   }
-  const chrono = Array.isArray(measures)
-    ? [...measures].filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
+  const filtered = Array.isArray(measures)
+    ? measures.filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
     : [];
+  const chrono = measuresSorted
+    ? filtered
+    : filtered.sort((a, b) => a.date.localeCompare(b.date));
 
   const validProfileStart = (typeof profile.startDate === "string" && isValidCalendarDate(profile.startDate)) ? profile.startDate : "";
   const validPhaseStart = (typeof phaseStartedAt === "string" && isValidCalendarDate(phaseStartedAt)) ? phaseStartedAt : "";

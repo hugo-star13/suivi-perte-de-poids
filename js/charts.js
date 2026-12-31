@@ -44,9 +44,9 @@ function renderEmptySvg(svgEl, lines) {
   svgEl.innerHTML = `<text text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
 }
 
-export function renderWeightChart({ svgEl, legendEl, measures, profile, selectedMetrics }) {
+export function renderWeightChart({ svgEl, legendEl, measures, measuresSorted = false, profile, selectedMetrics }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
-  const allSeries = [...measures].sort((a, b) => a.date.localeCompare(b.date));
+  const allSeries = measuresSorted ? measures : [...measures].sort((a, b) => a.date.localeCompare(b.date));
   const series = allSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
   const profileLeanKg = selectedMetrics.has("lean") ? getProfileLeanKg(profile) : null;
   const profileMusclePct = selectedMetrics.has("muscle") ? getProfileMusclePct(profile) : null;

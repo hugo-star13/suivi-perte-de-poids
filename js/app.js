@@ -9,8 +9,7 @@ import {
   isValidCalendarDate,
   formatBackupDate,
   escapeHtml,
-  parseNullableNumber,
-  dedupeEntriesById
+  parseNullableNumber
 } from "./utils.js";
 import {
   DEFAULT_PROFILE,
@@ -85,17 +84,30 @@ import { createDemoSnapshot } from "./demo.js";
 // ---------------------------------------------------------------------------
 // App State
 // ---------------------------------------------------------------------------
-let profile = loadInitialProfile();
-let dayType = loadInitialDayType();
-let metaPhase = loadInitialMetaPhase();
-let phaseStartedAt = loadInitialPhaseStartedAt();
-let rotationIdx = loadInitialRotationIdx();
-let meals = loadInitialMeals();
-let measures = loadInitialMeasures();
-let checkedSteps = loadInitialSteps();
-let savedFoods = loadInitialSavedFoods();
-let lastBackupIso = loadLastBackupIso();
-let isDemoMode = loadDemoModeFlag();
+let profile = { ...DEFAULT_PROFILE };
+let dayType = "avg";
+let metaPhase = "s1_s3";
+let phaseStartedAt = "";
+let rotationIdx = 0;
+let meals = [];
+let measures = [];
+let checkedSteps = {};
+let savedFoods = [];
+let lastBackupIso = "";
+let isDemoMode = false;
+
+const ALL_TABS = ["dash", "meta", "menu", "batch", "log", "measures", "backup"];
+let activeTab = "dash";
+const dirtyTabs = new Set(ALL_TABS);
+
+function markTabsDirty(...tabs) {
+  const list = tabs.length ? tabs : ALL_TABS;
+  list.forEach(t => dirtyTabs.add(t));
+}
+
+function markAllTabsDirty() {
+  ALL_TABS.forEach(t => dirtyTabs.add(t));
+}
 
 const selectedMetrics = new Set(["weight"]);
 let calReportRange = "7d";
@@ -311,8 +323,8 @@ document.addEventListener("visibilitychange", () => {
     if (logDateEl && logDateEl.value === lastKnownTodayYmd) logDateEl.value = todayNow;
     if (mDateEl && mDateEl.value === lastKnownTodayYmd) mDateEl.value = todayNow;
     lastKnownTodayYmd = todayNow;
-    renderBrandAndDashboard();
-    renderMeals();
+    markTabsDirty("dash", "log");
+    renderActiveTab(false);
   }
 });
 window.addEventListener("pagehide", () => scannerController.stop(false));
@@ -340,8 +352,24 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+let cachedMeasuresChrono = null;
+let cachedMeasuresRef = null;
+let cachedMeasuresLen = -1;
+
+function invalidateMeasuresCache() {
+  cachedMeasuresChrono = null;
+  cachedMeasuresRef = null;
+  cachedMeasuresLen = -1;
+}
+
 function getMeasuresChronological() {
-  return [...measures].sort((a, b) => a.date.localeCompare(b.date));
+  if (cachedMeasuresChrono !== null && cachedMeasuresRef === measures && cachedMeasuresLen === measures.length) {
+    return cachedMeasuresChrono;
+  }
+  cachedMeasuresChrono = [...measures].sort((a, b) => a.date.localeCompare(b.date));
+  cachedMeasuresRef = measures;
+  cachedMeasuresLen = measures.length;
+  return cachedMeasuresChrono;
 }
 
 function getSelectedLogDate() {
@@ -352,31 +380,6 @@ function getSelectedLogDate() {
 
 function getMealsForDate(ymd) {
   return meals.filter(m => (m.date || getTodayYmd()) === ymd);
-}
-
-function ensureMeasureIds() {
-  measures = dedupeEntriesById(measures.map(m => ({
-    id: m.id,
-    date: m.date,
-    weight: Number(m.weight),
-    fat: Number(m.fat || 0),
-    muscle: Number(m.muscle || 0),
-    lean: Number(m.lean || 0),
-    water: Number(m.water || 0)
-  })), "m");
-}
-
-function ensureMealIds() {
-  meals = dedupeEntriesById(meals.map(m => ({
-    id: m.id,
-    date: (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd(),
-    name: String(m.name || "").trim(),
-    kcal: Number(m.kcal || 0),
-    p: Math.max(0, Number(m.p || 0)),
-    l: Math.max(0, Number(m.l || 0)),
-    g: Math.max(0, Number(m.g || 0)),
-    source: m.source === "plan" ? "plan" : "extra"
-  })), "ml");
 }
 
 // ---------------------------------------------------------------------------
@@ -396,25 +399,17 @@ function loadDemoData() {
   rotationIdx = snap.rotationIdx;
   meals = snap.meals;
   measures = snap.measures;
+  invalidateMeasuresCache();
   checkedSteps = snap.checkedSteps;
   savedFoods = snap.savedFoods;
   lastBackupIso = "";
   isDemoMode = true;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(false);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
   switchTab("dash");
   const clearBtn = document.getElementById("clearDemoBtn");
   if (clearBtn) clearBtn.focus();
@@ -432,24 +427,17 @@ function clearDemoData(confirmNeeded = true) {
   rotationIdx = 0;
   meals = [];
   measures = [];
+  invalidateMeasuresCache();
   checkedSteps = {};
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
   toast("Données de démonstration effacées");
 }
 
@@ -472,22 +460,24 @@ function snoozePhaseSuggestion(curPhase, nextPhase) {
   }));
 }
 
-function renderPhaseTimelineAndSuggestion() {
+function renderPhaseTimelineAndSuggestion(includeMeta = false) {
   const dashBanner = document.getElementById("phaseSuggestionBanner");
   const dashTxt = document.getElementById("phaseSuggestionTxt");
   const dashApplyBtn = document.getElementById("applyPhaseSuggestionBtn");
   const dashDismissBtn = document.getElementById("dismissPhaseSuggestionBtn");
-  const metaTxt = document.getElementById("phaseTimelineTxt");
-  const metaBox = document.getElementById("metaPhaseSuggestionBox");
-  const metaBoxTxt = document.getElementById("metaPhaseSuggestionTxt");
-  const metaApplyBtn = document.getElementById("metaApplyPhaseBtn");
-  const startInput = document.getElementById("phaseStartDateInput");
+  const updateMeta = includeMeta || activeTab === "meta";
+  const metaTxt = updateMeta ? document.getElementById("phaseTimelineTxt") : null;
+  const metaBox = updateMeta ? document.getElementById("metaPhaseSuggestionBox") : null;
+  const metaBoxTxt = updateMeta ? document.getElementById("metaPhaseSuggestionTxt") : null;
+  const metaApplyBtn = updateMeta ? document.getElementById("metaApplyPhaseBtn") : null;
+  const startInput = updateMeta ? document.getElementById("phaseStartDateInput") : null;
 
   const info = evaluatePhaseTimeline({
     profile,
     metaPhase,
     phaseStartedAt,
-    measures,
+    measures: getMeasuresChronological(),
+    measuresSorted: true,
     todayYmd: getTodayYmd()
   });
 
@@ -567,9 +557,23 @@ function renderMealsProgressOnly(activeTarget) {
   const todayYmd = getTodayYmd();
   const todayMeals = getMealsForDate(todayYmd);
   const todayKcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
+  const label = dayType === "train" ? "Training" : dayType === "off" ? "Off" : "Jour moyen";
+
+  if (!activeTarget) {
+    document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
+    document.getElementById("dashTodayBar").style.width = "0%";
+  } else {
+    const targetKcal = activeTarget.kcal;
+    const todayPct = targetKcal > 0 ? Math.min(100, (todayKcal / targetKcal) * 100) : 0;
+    document.getElementById("dashTodayTxt").textContent =
+      `${formatInt(todayKcal)} / ${formatInt(targetKcal)} kcal enregistrées (${label})`;
+    document.getElementById("dashTodayBar").style.width = todayPct + "%";
+  }
+
+  if (activeTab !== "log") return;
 
   const selYmd = getSelectedLogDate();
-  const selMeals = getMealsForDate(selYmd);
+  const selMeals = selYmd === todayYmd ? todayMeals : getMealsForDate(selYmd);
   const selKcal = selMeals.reduce((s, m) => s + m.kcal, 0);
   const selP = selMeals.reduce((s, m) => s + (m.p || 0), 0);
   const selL = selMeals.reduce((s, m) => s + (m.l || 0), 0);
@@ -578,26 +582,39 @@ function renderMealsProgressOnly(activeTarget) {
   if (!activeTarget) {
     document.getElementById("kcalSummary").textContent = `${formatInt(selKcal)} kcal · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G (profil non configuré)`;
     document.getElementById("kcalBar").style.width = "0%";
-    document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
-    document.getElementById("dashTodayBar").style.width = "0%";
     return;
   }
   const targetKcal = activeTarget.kcal;
   const selPct = targetKcal > 0 ? Math.min(100, (selKcal / targetKcal) * 100) : 0;
-  const todayPct = targetKcal > 0 ? Math.min(100, (todayKcal / targetKcal) * 100) : 0;
-  const label = dayType === "train" ? "Training" : dayType === "off" ? "Off" : "Jour moyen";
   document.getElementById("kcalSummary").textContent =
     `${formatInt(selKcal)} / ${formatInt(targetKcal)} kcal (${label}) · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G`;
   document.getElementById("kcalBar").style.width = selPct + "%";
-  document.getElementById("dashTodayTxt").textContent =
-    `${formatInt(todayKcal)} / ${formatInt(targetKcal)} kcal enregistrées (${label})`;
-  document.getElementById("dashTodayBar").style.width = todayPct + "%";
+}
+
+function renderShellAndBanners(calc = computeTargets(profile, metaPhase)) {
+  const brandSub = document.getElementById("brandProfileSub");
+  renderBanners(calc);
+  if (!calc) {
+    brandSub.textContent = "Profil non configuré";
+    document.getElementById("topbarMacroSub").textContent = "Aucune donnée chargée";
+    return null;
+  }
+  const activeTarget = calc[dayType] || calc.avg;
+  if (profile.configured) {
+    const series = getMeasuresChronological();
+    const currentWeight = series.length ? series[series.length - 1].weight : profile.weightKg;
+    brandSub.textContent = `${isDemoMode ? "DÉMO · " : ""}${formatDec(profile.heightCm / 100, 2)} m · ${formatDec(currentWeight, 1)} → ${formatDec(profile.targetWeightKg, 1)} kg`;
+  } else {
+    brandSub.textContent = "Profil non configuré";
+  }
+  document.getElementById("topbarMacroSub").textContent =
+    `${formatInt(activeTarget.kcal)} kcal · ${activeTarget.p}P / ${activeTarget.l}L / ${activeTarget.g}G`;
+  return activeTarget;
 }
 
 function renderBrandAndDashboard() {
   const calc = computeTargets(profile, metaPhase);
-  const brandSub = document.getElementById("brandProfileSub");
-  renderBanners(calc);
+  const activeTarget = renderShellAndBanners(calc);
 
   document.getElementById("pillAvg").textContent = "Jour moyen";
   document.getElementById("pillTrain").textContent = `Training (${profile.trainDays}×/sem)`;
@@ -608,9 +625,7 @@ function renderBrandAndDashboard() {
     p.setAttribute("aria-pressed", String(isActive));
   });
 
-  if (!calc) {
-    brandSub.textContent = "Profil non configuré";
-    document.getElementById("topbarMacroSub").textContent = "Aucune donnée chargée";
+  if (!activeTarget) {
     document.getElementById("kpiKcal").textContent = "—";
     document.getElementById("kpiSub").textContent = "Chargez une sauvegarde ou configurez votre profil";
     document.getElementById("kpiP").textContent = "—";
@@ -622,18 +637,6 @@ function renderBrandAndDashboard() {
     renderMealsProgressOnly(null);
     return;
   }
-
-  const activeTarget = calc[dayType] || calc.avg;
-  if (profile.configured) {
-    const series = getMeasuresChronological();
-    const currentWeight = series.length ? series[series.length - 1].weight : profile.weightKg;
-    brandSub.textContent = `${isDemoMode ? "DÉMO · " : ""}${formatDec(profile.heightCm / 100, 2)} m · ${formatDec(currentWeight, 1)} → ${formatDec(profile.targetWeightKg, 1)} kg`;
-  } else {
-    brandSub.textContent = "Profil non configuré";
-  }
-
-  document.getElementById("topbarMacroSub").textContent =
-    `${formatInt(activeTarget.kcal)} kcal · ${activeTarget.p}P / ${activeTarget.l}L / ${activeTarget.g}G`;
 
   document.getElementById("kpiKcal").textContent = `${formatInt(activeTarget.kcal)} kcal`;
   document.getElementById("kpiSub").textContent = activeTarget.sub;
@@ -812,6 +815,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       }
       meals = [];
       measures = [];
+      invalidateMeasuresCache();
       checkedSteps = {};
       savedFoods = [];
       lastBackupIso = "";
@@ -833,18 +837,12 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     errEl.classList.add("hidden");
     closeWelcomeModal(false);
     persistState();
-    renderBrandAndDashboard();
-    renderCalculatorPreview(profile);
     if (clearedDemo) {
-      renderMenu();
-      renderQuickMealSelect();
-      renderSavedFoods();
-      renderMeasuresTable();
-      renderBackupMeta();
+      markAllTabsDirty();
+    } else {
+      markTabsDirty("dash", "meta", "log", "measures");
     }
-    renderMeals();
-    renderMeasureSummary();
-    renderChart();
+    renderActiveTab(true);
     toast("Profil enregistré et appliqué");
   } catch (err) {
     errEl.textContent = err.message;
@@ -862,6 +860,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     }
     meals = [];
     measures = [];
+    invalidateMeasuresCache();
     checkedSteps = {};
     savedFoods = [];
     lastBackupIso = "";
@@ -872,20 +871,13 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   phaseStartedAt = "";
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
-  fillProfileForm(profile);
   persistState();
-  renderBrandAndDashboard();
-  renderCalculatorPreview(profile);
   if (clearedDemo) {
-    renderMenu();
-    renderQuickMealSelect();
-    renderSavedFoods();
-    renderMeasuresTable();
-    renderBackupMeta();
+    markAllTabsDirty();
+  } else {
+    markTabsDirty("dash", "meta", "log", "measures");
   }
-  renderMeals();
-  renderMeasureSummary();
-  renderChart();
+  renderActiveTab(true);
   toast("Profil réinitialisé");
 });
 
@@ -908,9 +900,50 @@ function renderBackupMeta() {
   }
 }
 
+function renderTab(id) {
+  if (id === "dash") {
+    renderBrandAndDashboard();
+  } else if (id === "meta") {
+    syncPhasePills("meta");
+    renderPhaseTimelineAndSuggestion(true);
+    if (!profileFormDirty) {
+      fillProfileForm(profile);
+      renderCalculatorPreview(profile);
+    } else {
+      updateLiveCalculatorPreview(false);
+    }
+  } else if (id === "menu") {
+    renderMenuTab();
+  } else if (id === "batch") {
+    renderBatchTab();
+  } else if (id === "log") {
+    syncCalRangePills();
+    renderQuickMealSelect();
+    renderSavedFoods();
+    renderMeals();
+  } else if (id === "measures") {
+    syncChartMetricPills();
+    renderMeasuresTable();
+    renderChart();
+  } else if (id === "backup") {
+    renderBackupMeta();
+  }
+  dirtyTabs.delete(id);
+}
+
+function renderActiveTab(force = false) {
+  if (force || dirtyTabs.has(activeTab)) {
+    renderTab(activeTab);
+  }
+  if (activeTab !== "dash") {
+    renderShellAndBanners();
+  }
+}
+
 function switchTab(id, isUserNav = true) {
   if (isUserNav) userInteractedOnStartup = true;
   if (id !== "log") scannerController.stop(false);
+  activeTab = id;
   document.querySelectorAll("section.tab").forEach(s => s.classList.remove("active"));
   document.getElementById("tab-" + id).classList.add("active");
   document.querySelectorAll("[data-tab]").forEach(b => {
@@ -919,13 +952,8 @@ function switchTab(id, isUserNav = true) {
     if (isActive) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
-  if (id === "measures") renderChart();
-  if (id === "backup") renderBackupMeta();
-  if (id === "meta") updateLiveCalculatorPreview(false);
-  if (id === "log") {
-    renderQuickMealSelect();
-    renderSavedFoods();
-    renderMeals();
+  if (dirtyTabs.has(id)) {
+    renderTab(id);
   }
 }
 
@@ -962,17 +990,24 @@ document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
   p.addEventListener("click", () => {
     dayType = p.dataset.type;
     persistState();
-    renderBrandAndDashboard();
-    renderCalorieReport();
+    markTabsDirty("dash", "log");
+    renderActiveTab(true);
   });
 });
 
 // ---------------------------------------------------------------------------
 // Phases, Menu & Batch Cooking
 // ---------------------------------------------------------------------------
-function syncPhasePills() {
+function syncPhasePills(scope = null) {
   const phase = getActivePhase(metaPhase);
-  ["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
+  const targets = scope === "meta"
+    ? ["metaPhasePills"]
+    : scope === "menu"
+      ? ["menuPhasePills"]
+      : scope === "batch"
+        ? ["batchPhasePills"]
+        : ["metaPhasePills", "menuPhasePills", "batchPhasePills"];
+  targets.forEach(cid => {
     const container = document.getElementById(cid);
     if (!container) return;
     if (!container.children.length) {
@@ -987,10 +1022,14 @@ function syncPhasePills() {
       btn.setAttribute("aria-pressed", String(isActive));
     });
   });
-  const menuHint = document.getElementById("menuPhaseHint");
-  const batchHint = document.getElementById("batchPhaseHint");
-  if (menuHint) menuHint.textContent = phase.desc;
-  if (batchHint) batchHint.textContent = phase.desc;
+  if (!scope || scope === "menu") {
+    const menuHint = document.getElementById("menuPhaseHint");
+    if (menuHint) menuHint.textContent = phase.desc;
+  }
+  if (!scope || scope === "batch") {
+    const batchHint = document.getElementById("batchPhaseHint");
+    if (batchHint) batchHint.textContent = phase.desc;
+  }
 }
 
 function setMetaPhase(phaseId) {
@@ -1001,12 +1040,8 @@ function setMetaPhase(phaseId) {
   }
   metaPhase = phaseId;
   persistState();
-  syncPhasePills();
-  renderBrandAndDashboard();
-  updateLiveCalculatorPreview();
-  renderMenu();
-  renderQuickMealSelect();
-  renderMeals();
+  markTabsDirty("dash", "meta", "menu", "batch", "log");
+  renderActiveTab(true);
   toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
 }
 
@@ -1034,7 +1069,8 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
-  renderPhaseTimelineAndSuggestion();
+  renderPhaseTimelineAndSuggestion(true);
+  markTabsDirty("dash");
   toast("Date de début de phase mise à jour");
 });
 
@@ -1342,10 +1378,16 @@ function renderBatchChecklist(rot) {
   updateBatchProgressOnly();
 }
 
-function renderMenu() {
+function renderMenuTab() {
+  syncPhasePills("menu");
   const rot = getActiveMenuRotation(rotationIdx);
   renderMenuCards(rot);
   renderCoursesJson(rot);
+}
+
+function renderBatchTab() {
+  syncPhasePills("batch");
+  const rot = getActiveMenuRotation(rotationIdx);
   renderBatchChecklist(rot);
 }
 
@@ -1374,8 +1416,8 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
   persistState();
-  renderMenu();
-  renderQuickMealSelect();
+  markTabsDirty("menu", "batch", "log");
+  renderActiveTab(true);
   toast("Nouvelle rotation générée");
 });
 document.getElementById("copyJsonBtn").addEventListener("click", () => {
@@ -1501,6 +1543,7 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     source: "plan"
   });
   persistState();
+  markTabsDirty("dash");
   renderMeals();
   toast("Repas du plan ajouté au journal");
 });
@@ -1541,7 +1584,6 @@ function renderCalorieReport() {
 }
 
 function renderMeals() {
-  ensureMealIds();
   const calc = computeTargets(profile, metaPhase);
   renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null);
   const selYmd = getSelectedLogDate();
@@ -1574,6 +1616,7 @@ document.getElementById("mealList").addEventListener("click", (e) => {
   meals = meals.filter(m => m.id !== id);
   if (meals.length === before) return;
   persistState();
+  markTabsDirty("dash");
   renderMeals();
 });
 
@@ -1624,6 +1667,7 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     document.getElementById(id).value = "";
   });
   persistState();
+  markTabsDirty("dash");
   renderMeals();
   toast("Aliment hors repas ajouté");
 });
@@ -1870,6 +1914,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
   });
   savedFoods = upsertSavedFood(savedFoods, item);
   persistState();
+  markTabsDirty("dash");
   renderSavedFoods();
   renderMeals();
   toast("Aliment hors repas ajouté");
@@ -1973,9 +2018,8 @@ function renderMeasureSummary() {
 }
 
 function renderMeasuresTable() {
-  ensureMeasureIds();
   renderMeasureSummary();
-  const sorted = [...measures].sort((a, b) => b.date.localeCompare(a.date));
+  const sorted = getMeasuresChronological().slice().reverse();
   if (!sorted.length) {
     document.getElementById("measureTable").innerHTML =
       `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
@@ -2000,7 +2044,8 @@ function renderChart() {
   renderWeightChart({
     svgEl: document.getElementById("weightChart"),
     legendEl: document.getElementById("chartLegend"),
-    measures,
+    measures: getMeasuresChronological(),
+    measuresSorted: true,
     profile,
     selectedMetrics
   });
@@ -2039,10 +2084,12 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
   const before = measures.length;
   measures = measures.filter(m => m.id !== id);
   if (measures.length === before) return;
+  invalidateMeasuresCache();
   persistState();
   renderMeasuresTable();
   renderChart();
-  renderBrandAndDashboard();
+  markTabsDirty("dash", "meta");
+  renderShellAndBanners();
   toast("Mesure supprimée");
 });
 
@@ -2059,11 +2106,13 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
       water: document.getElementById("mWater").value
     }, measures.length);
     measures.push(entry);
+    invalidateMeasuresCache();
     ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
     persistState();
     renderMeasuresTable();
     renderChart();
-    renderBrandAndDashboard();
+    markTabsDirty("dash", "meta");
+    renderShellAndBanners();
     toast("Mesure enregistrée");
   } catch (err) {
     toast(err.message);
@@ -2087,27 +2136,20 @@ function applyBackupObject(obj) {
   rotationIdx = valid.rotationIdx;
   meals = valid.meals;
   measures = valid.measures;
+  invalidateMeasuresCache();
   checkedSteps = valid.checkedSteps;
   savedFoods = valid.savedFoods;
   lastBackupIso = valid.exportedAt;
   isDemoMode = false;
   userInteractedOnStartup = true;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(true);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
   document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
   toast("Sauvegarde validée et restaurée");
   return true;
@@ -2118,8 +2160,8 @@ function recordExportTimestamp() {
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   backupReminderSnoozed = false;
   persistState();
-  renderBackupMeta();
-  renderBrandAndDashboard();
+  markTabsDirty("dash", "backup");
+  renderActiveTab(true);
 }
 
 function exportBackupFile() {
@@ -2273,11 +2315,13 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   rotationIdx = 0;
   meals = [];
   measures = [];
+  invalidateMeasuresCache();
   checkedSteps = {};
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
   backupReminderSnoozed = false;
+  profileFormDirty = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   const gistTokenEl = document.getElementById("gistToken");
   const gistIdEl = document.getElementById("gistId");
@@ -2287,17 +2331,8 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   if (gistIdEl) gistIdEl.value = "";
   if (gistPassEl) gistPassEl.value = "";
   if (gistRemEl) gistRemEl.checked = false;
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
   document.getElementById("backupStatus").textContent = "Toutes les données locales ont été effacées.";
   toast("Données réinitialisées");
 });
@@ -2314,26 +2349,13 @@ function reloadFromStorage(fromStorageEvent = false) {
   rotationIdx = loadInitialRotationIdx();
   meals = loadInitialMeals();
   measures = loadInitialMeasures();
+  invalidateMeasuresCache();
   checkedSteps = loadInitialSteps();
   savedFoods = loadInitialSavedFoods();
   lastBackupIso = loadLastBackupIso();
   isDemoMode = loadDemoModeFlag();
-  ensureMeasureIds();
-  ensureMealIds();
-  syncPhasePills();
-  const editingMeta = document.getElementById("tab-meta").classList.contains("active") && profileFormDirty;
-  if (!editingMeta) {
-    fillProfileForm(profile);
-    renderCalculatorPreview(profile);
-  }
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  markAllTabsDirty();
+  renderActiveTab(true);
   if (profile.configured || meals.length > 0 || measures.length > 0) {
     closeWelcomeModal(true);
   } else if (fromStorageEvent && !isDemoMode) {
@@ -2362,15 +2384,14 @@ function registerServiceWorker() {
 async function initAppState() {
   const logDateEl = document.getElementById("logDate");
   if (logDateEl && !logDateEl.value) logDateEl.value = lastKnownTodayYmd;
-  syncPhasePills();
-  syncChartMetricPills();
-  syncCalRangePills();
+  activeTab = "dash";
   reloadFromStorage(false);
   switchTab("dash", false);
   requestPersistentStorage();
   registerServiceWorker();
 
-  const restored = await hydrateFromIdbIfEmpty();
+  const isLocallyEmpty = !profile.configured && meals.length === 0 && measures.length === 0 && savedFoods.length === 0 && !isDemoMode;
+  const restored = isLocallyEmpty ? await hydrateFromIdbIfEmpty() : false;
   if (restored) {
     reloadFromStorage(false);
     toast("Données restaurées depuis le miroir local");

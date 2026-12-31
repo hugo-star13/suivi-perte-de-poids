@@ -253,19 +253,14 @@ export async function syncStateToIdb(snapshot) {
 }
 
 function isLocalStateEmpty() {
-  const curProfile = loadInitialProfile();
-  const curMeals = loadInitialMeals();
-  const curMeasures = loadInitialMeasures();
-  const curSaved = loadInitialSavedFoods();
-  return (
-    !curProfile.configured &&
-    curMeals.length === 0 &&
-    curMeasures.length === 0 &&
-    curSaved.length === 0 &&
-    !loadDemoModeFlag() &&
-    safeStorageGet(STORAGE_KEYS.dayType) === null &&
-    safeStorageGet(STORAGE_KEYS.metaPhase) === null
-  );
+  if (safeStorageGet(STORAGE_KEYS.dayType) !== null) return false;
+  if (safeStorageGet(STORAGE_KEYS.metaPhase) !== null) return false;
+  if (loadDemoModeFlag()) return false;
+  if (loadInitialProfile().configured) return false;
+  if (loadInitialMeals().length > 0) return false;
+  if (loadInitialMeasures().length > 0) return false;
+  if (loadInitialSavedFoods().length > 0) return false;
+  return true;
 }
 
 export async function hydrateFromIdbIfEmpty() {
