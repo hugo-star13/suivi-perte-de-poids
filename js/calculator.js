@@ -21,7 +21,7 @@ export const DEFAULT_PROFILE = {
   startDate: null
 };
 
-export const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
+const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
 
 export const META_PHASES = {
   s1_s3: {

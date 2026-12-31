@@ -1,4 +1,4 @@
-import { getTodayYmd, isValidCalendarDate, dedupeEntriesById } from "./utils.js";
+import { isValidCalendarDate, dedupeEntriesById } from "./utils.js";
 import {
   DEFAULT_PROFILE,
   META_PHASES,
@@ -236,7 +236,7 @@ function openIdb() {
   });
 }
 
-export async function syncStateToIdb(snapshot) {
+async function syncStateToIdb(snapshot) {
   try {
     const db = await openIdb();
     await new Promise((resolve, reject) => {

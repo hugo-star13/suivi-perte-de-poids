@@ -475,10 +475,6 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 .recipe-inline > summary::-webkit-details-marker { display: none; }
 .batch-step-card label.batch-step-head:focus-within,
 .recipe-inline > summary:focus-visible { outline-offset: -2px; }
-.recipe-inline .recipe-body {
-  padding: 0 14px 14px;
-  border-top: 1px solid var(--border);
-}
 .recipe-inline[open] .recipe-chev { transform: rotate(90deg); color: var(--accent); }
 .off-results {
   display: flex;

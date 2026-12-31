@@ -16,7 +16,7 @@ export const CHART_METRICS = {
   lean:   { label: "Masse maigre", unit: "kg", axis: "kg", color: "var(--carb)" }
 };
 
-export const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
+const CHART_METRIC_ORDER = ["weight", "fat", "muscle", "lean"];
 
 function renderChartLegend(legendEl, activeKeys, allSeries, selectedMetrics, profileLeanKg, profileMusclePct) {
   const items = activeKeys.map(k => {
