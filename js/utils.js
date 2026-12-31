@@ -1,6 +1,12 @@
-export function round5(n) { return Math.round(n / 5) * 5; }
-export function round25(n) { return Math.round(n / 25) * 25; }
-export function round50(n) { return Math.round(n / 50) * 50; }
+export function round5(n) {
+  return Math.round(n / 5) * 5;
+}
+export function round25(n) {
+  return Math.round(n / 25) * 25;
+}
+export function round50(n) {
+  return Math.round(n / 50) * 50;
+}
 
 export function formatInt(n) {
   return Math.round(n).toLocaleString(undefined);
@@ -9,7 +15,7 @@ export function formatInt(n) {
 export function formatDec(n, digits) {
   return Number(n).toLocaleString(undefined, {
     minimumFractionDigits: digits,
-    maximumFractionDigits: digits
+    maximumFractionDigits: digits,
   });
 }
 
@@ -18,7 +24,10 @@ export function formatQtyNumber(val) {
   if (Math.abs(rounded - Math.round(rounded)) < 0.001) {
     return Math.round(rounded).toLocaleString(undefined);
   }
-  return rounded.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return rounded.toLocaleString(undefined, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
 }
 
 export function formatQty(val, unit) {
@@ -67,9 +76,13 @@ export function formatBackupDate(iso) {
   if (!iso) return "Dernière sauvegarde : aucune enregistrée";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "Dernière sauvegarde : date inconnue";
-  return "Dernière sauvegarde : " + d.toLocaleString(undefined, {
-    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
-  });
+  return `Dernière sauvegarde : ${d.toLocaleString(undefined, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  })}`;
 }
 
 export function escapeHtml(str) {
@@ -99,9 +112,9 @@ export function parseNullableNumber(raw) {
 export function dedupeEntriesById(arr, prefix) {
   const seen = new Set();
   return arr.map((entry, idx) => {
-    let id = (typeof entry.id === "string" && entry.id.trim()) ? entry.id.trim() : "";
+    let id = typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : "";
     if (!id || seen.has(id)) {
-      const dt = (typeof entry.date === "string" && entry.date) ? entry.date : getTodayYmd();
+      const dt = typeof entry.date === "string" && entry.date ? entry.date : getTodayYmd();
       do {
         id = `${prefix}_${dt}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
       } while (seen.has(id));

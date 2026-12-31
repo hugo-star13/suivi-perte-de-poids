@@ -3,6 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs"
+    "test": "node --test tests/logic.test.mjs",
+    "lint": "biome lint --error-on-warnings .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{js,mjs,css,json,webmanifest}": [
+      "npx biome check --error-on-warnings --no-errors-on-unmatched"
+    ]
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.1"
   }
 }

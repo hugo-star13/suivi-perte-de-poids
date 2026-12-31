@@ -18,22 +18,24 @@ const PRECACHE_ASSETS = [
   "./js/scanner.js",
   "./js/sync.js",
   "./js/demo.js",
-  "./js/app.js"
+  "./js/app.js",
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
+    caches
+      .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_ASSETS))
-      .then(() => self.skipWaiting())
+      .then(() => self.skipWaiting()),
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
+    caches
+      .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -44,42 +46,54 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
-    event.respondWith((async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2500);
-      try {
-        const res = await fetch(req, { signal: ctrl.signal });
-        clearTimeout(timer);
-        if (res && res.ok && res.type === "basic") {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+    event.respondWith(
+      (async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 2500);
+        try {
+          const res = await fetch(req, { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (res?.ok && res.type === "basic") {
+            const clone = res.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, clone))
+              .catch(() => {});
+          }
+          return res;
+        } catch (_) {
+          clearTimeout(timer);
+          const cached = await caches.match(req, { ignoreSearch: true });
+          if (cached) return cached;
+          return (await caches.match("./index.html")) || Response.error();
         }
-        return res;
-      } catch (_) {
-        clearTimeout(timer);
-        const cached = await caches.match(req, { ignoreSearch: true });
-        if (cached) return cached;
-        return (await caches.match("./index.html")) || Response.error();
-      }
-    })());
+      })(),
+    );
     return;
   }
 
-  event.respondWith((async () => {
-    const cached = await caches.match(req, { ignoreSearch: true });
-    const fetchPromise = fetch(req).then((res) => {
-      if (res && res.ok && res.type === "basic") {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-      }
-      return res;
-    }).catch(() => null);
+  event.respondWith(
+    (async () => {
+      const cached = await caches.match(req, { ignoreSearch: true });
+      const fetchPromise = fetch(req)
+        .then((res) => {
+          if (res?.ok && res.type === "basic") {
+            const clone = res.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, clone))
+              .catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => null);
 
-    if (cached) {
-      event.waitUntil(fetchPromise);
-      return cached;
-    }
-    const netRes = await fetchPromise;
-    return netRes || Response.error();
-  })());
+      if (cached) {
+        event.waitUntil(fetchPromise);
+        return cached;
+      }
+      const netRes = await fetchPromise;
+      return netRes || Response.error();
+    })(),
+  );
 });

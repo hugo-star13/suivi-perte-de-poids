@@ -1,7 +1,7 @@
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
 import { chromium } from "playwright";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
@@ -14,7 +14,7 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".png": "image/png"
+  ".png": "image/png",
 };
 
 function startStaticServer() {
@@ -29,7 +29,9 @@ function startStaticServer() {
         return;
       }
       const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+      res.writeHead(200, {
+        "Content-Type": MIME[ext] || "application/octet-stream",
+      });
       fs.createReadStream(filePath).pipe(res);
     });
     server.listen(0, "127.0.0.1", () => {
@@ -63,16 +65,28 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click("#welcomeDemoBtn");
   await page.waitForSelector("#demoModeBanner:not(.hidden)");
   await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
-  assert.match(await page.textContent("#applyPhaseSuggestionBtn"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion`);
+  assert.match(
+    await page.textContent("#applyPhaseSuggestionBtn"),
+    /Plateau 1/,
+    `[${label}] expected Plateau 1 suggestion`,
+  );
   await page.click("#dismissPhaseSuggestionBtn");
   await page.waitForSelector("#phaseSuggestionBanner.hidden");
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
   const themeToggleId = viewport.width >= 900 ? "#themeToggleDesk" : "#themeToggleMob";
   await page.click(themeToggleId);
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light", `[${label}] expected light theme after toggle`);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.theme),
+    "light",
+    `[${label}] expected light theme after toggle`,
+  );
   await page.click(themeToggleId);
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark", `[${label}] expected dark theme restored`);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.theme),
+    "dark",
+    `[${label}] expected dark theme restored`,
+  );
 
   // 3. Switch to Journal, check quick-log, manual full macros (auto kcal), and range filters
   await page.click(`[data-tab="log"] >> visible=true`);
@@ -101,7 +115,10 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click(`[data-tab="menu"] >> visible=true`);
   assert.equal(await page.locator("#copyJsonBtn").count(), 1);
   await page.click("#readableCoursesDetails > summary");
-  assert.ok((await page.locator("#readableCoursesWrap .ing-chip").count()) > 0, `[${label}] expected readable shopping chips`);
+  assert.ok(
+    (await page.locator("#readableCoursesWrap .ing-chip").count()) > 0,
+    `[${label}] expected readable shopping chips`,
+  );
   await page.click('#menuPhasePills [data-phase="plateau1"]');
   const jsonText = await page.inputValue("#jsonBox");
   assert.ok(jsonText.includes("Plateau 1"), `[${label}] expected Plateau 1 in shopping JSON`);
@@ -130,25 +147,66 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
 
   // 8. Backup round-trip (UI export button timestamp + wipe + paste restore)
   await page.click(`[data-tab="backup"] >> visible=true`);
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.click("#exportBackupBtn")
-  ]);
-  assert.match(download.suggestedFilename(), /^suivi_poids_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected download name`);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#exportBackupBtn")]);
+  assert.match(
+    download.suggestedFilename(),
+    /^suivi_poids_\d{4}-\d{2}-\d{2}\.json$/,
+    `[${label}] unexpected download name`,
+  );
   const lastBackupTxt = await page.textContent("#lastBackupDate");
   assert.ok(!lastBackupTxt.includes("aucune enregistrée"), `[${label}] expected #lastBackupDate updated after export`);
   const backupJson = await page.evaluate(async () => {
     const { buildBackupObject } = await import("./js/storage.js");
-    return JSON.stringify(buildBackupObject({
-      profile: { configured: true, sex: "male", age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 76, bodyFatPct: 20, leanMassKg: 65.6, useKatch: true, activity: 1.55, tdeeOverride: null, trainDays: 3, deficitTrain: 375, deficitOff: 625, protPerKg: 2.0, fatPerKg: 0.8 },
-      dayType: "train",
-      metaPhase: "plateau1",
-      rotationIdx: 1,
-      meals: [{ id: "t1", date: "2026-12-30", name: "Repas test", kcal: 500, p: 40, l: 15, g: 50, source: "plan" }],
-      measures: [{ id: "m1", date: "2026-12-30", weight: 82, fat: 20, muscle: 42, lean: 65.6, water: 58 }],
-      checkedSteps: { s1: true },
-      savedFoods: []
-    }));
+    return JSON.stringify(
+      buildBackupObject({
+        profile: {
+          configured: true,
+          sex: "male",
+          age: 30,
+          heightCm: 178,
+          weightKg: 82,
+          targetWeightKg: 76,
+          bodyFatPct: 20,
+          leanMassKg: 65.6,
+          useKatch: true,
+          activity: 1.55,
+          tdeeOverride: null,
+          trainDays: 3,
+          deficitTrain: 375,
+          deficitOff: 625,
+          protPerKg: 2.0,
+          fatPerKg: 0.8,
+        },
+        dayType: "train",
+        metaPhase: "plateau1",
+        rotationIdx: 1,
+        meals: [
+          {
+            id: "t1",
+            date: "2026-12-30",
+            name: "Repas test",
+            kcal: 500,
+            p: 40,
+            l: 15,
+            g: 50,
+            source: "plan",
+          },
+        ],
+        measures: [
+          {
+            id: "m1",
+            date: "2026-12-30",
+            weight: 82,
+            fat: 20,
+            muscle: 42,
+            lean: 65.6,
+            water: 58,
+          },
+        ],
+        checkedSteps: { s1: true },
+        savedFoods: [],
+      }),
+    );
   });
   page.once("dialog", (d) => d.accept());
   await page.click("#wipeDataBtn");

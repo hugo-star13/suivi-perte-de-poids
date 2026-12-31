@@ -1,43 +1,34 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 
 import {
+  computeTargets,
   DEFAULT_PROFILE,
-  validateProfile,
+  evaluatePhaseTimeline,
+  getProfileMusclePct,
   validateMealEntry,
   validateMeasureEntry,
-  getProfileMusclePct,
-  evaluatePhaseTimeline,
-  computeTargets
+  validateProfile,
 } from "../js/calculator.js";
+import { createDemoSnapshot } from "../js/demo.js";
 import {
-  mainBatches,
-  breakfastRotations,
-  snackRotations,
-  getIngredientCategory,
-  getPhaseAdjustedQty,
-  getScaledRecipeMacros
-} from "../js/recipes.js";
-import {
-  parseQtyWithUnit,
   computeFoodMacros,
+  MAX_SAVED_FOODS,
   normalizeOffProduct,
-  upsertSavedFood,
+  parseQtyWithUnit,
   toggleFavoriteFood,
-  MAX_SAVED_FOODS
+  upsertSavedFood,
 } from "../js/off.js";
 import {
-  buildBackupObject,
-  validateBackupObject,
-  shouldRemindBackup
-} from "../js/storage.js";
-import {
-  encryptBackupPayload,
-  decryptBackupPayload,
-  pushEncryptedGist,
-  pullEncryptedGist
-} from "../js/sync.js";
-import { createDemoSnapshot } from "../js/demo.js";
+  breakfastRotations,
+  getIngredientCategory,
+  getPhaseAdjustedQty,
+  getScaledRecipeMacros,
+  mainBatches,
+  snackRotations,
+} from "../js/recipes.js";
+import { buildBackupObject, shouldRemindBackup, validateBackupObject } from "../js/storage.js";
+import { decryptBackupPayload, encryptBackupPayload, pullEncryptedGist, pushEncryptedGist } from "../js/sync.js";
 
 test("computeTargets returns null when profile incomplete", () => {
   assert.equal(computeTargets(DEFAULT_PROFILE), null);
@@ -60,7 +51,7 @@ test("computeTargets supports variable deficits, Katch-McArdle and phases", () =
     deficitTrain: 375,
     deficitOff: 625,
     protPerKg: 2.0,
-    fatPerKg: 0.8
+    fatPerKg: 0.8,
   };
   const base = computeTargets(baseProf, "s1_s3");
   assert.equal(base.kcalTrain, 2625);
@@ -96,19 +87,22 @@ test("phase scaling keeps proteins, veggies, whole fruits and chia at 100%", () 
 });
 
 test("validateProfile migrates legacy deficit and cycleDelta", () => {
-  const migrated = validateProfile({
-    sex: "male",
-    age: 30,
-    heightCm: 175,
-    weightKg: 80,
-    targetWeightKg: 75,
-    activity: 1.55,
-    trainDays: 3,
-    deficit: 500,
-    cycleDelta: 125,
-    protPerKg: 2.0,
-    fatPerKg: 0.8
-  }, true);
+  const migrated = validateProfile(
+    {
+      sex: "male",
+      age: 30,
+      heightCm: 175,
+      weightKg: 80,
+      targetWeightKg: 75,
+      activity: 1.55,
+      trainDays: 3,
+      deficit: 500,
+      cycleDelta: 125,
+      protPerKg: 2.0,
+      fatPerKg: 0.8,
+    },
+    true,
+  );
   assert.equal(migrated.deficitTrain, 375);
   assert.equal(migrated.deficitOff, 625);
 });
@@ -128,8 +122,8 @@ test("backup validation accepts v1/v2, dedupes IDs and excludes secrets", () => 
   const validated = validateBackupObject(backup);
   assert.equal(validated.metaPhase, "s1_s3");
   assert.deepEqual(validated.savedFoods, []);
-  assert.equal(new Set(validated.meals.map(m => m.id)).size, validated.meals.length);
-  assert.equal(new Set(validated.measures.map(m => m.id)).size, validated.measures.length);
+  assert.equal(new Set(validated.meals.map((m) => m.id)).size, validated.meals.length);
+  assert.equal(new Set(validated.measures.map((m) => m.id)).size, validated.measures.length);
 });
 
 test("shouldRemindBackup triggers after threshold", () => {
@@ -140,8 +134,16 @@ test("shouldRemindBackup triggers after threshold", () => {
 });
 
 test("OFF parsing, units and kJ fallback handle null/empty kcal", () => {
-  assert.deepEqual(parseQtyWithUnit("25 cl"), { value: 250, unit: "ml", rawLabel: "25 cl" });
-  assert.deepEqual(parseQtyWithUnit("0,5 kg"), { value: 500, unit: "g", rawLabel: "0,5 kg" });
+  assert.deepEqual(parseQtyWithUnit("25 cl"), {
+    value: 250,
+    unit: "ml",
+    rawLabel: "25 cl",
+  });
+  assert.deepEqual(parseQtyWithUnit("0,5 kg"), {
+    value: 500,
+    unit: "g",
+    rawLabel: "0,5 kg",
+  });
 
   const prod = normalizeOffProduct({
     code: "1234567890123",
@@ -155,30 +157,45 @@ test("OFF parsing, units and kJ fallback handle null/empty kcal", () => {
     nutriments: {
       "energy-kcal_100g": null,
       "energy-kj_100g": 418.4,
-      "proteins_100g": 3,
-      "fat_100g": 1.5,
-      "carbohydrates_100g": 5
-    }
+      proteins_100g: 3,
+      fat_100g: 1.5,
+      carbohydrates_100g: 5,
+    },
   });
   assert.ok(prod);
   assert.equal(Math.round(prod.kcal100), 100);
-  const unitIds = prod.units.map(u => u.id);
-  assert.ok(unitIds.includes("ml") && unitIds.includes("cl") && unitIds.includes("portion") && unitIds.includes("pack"));
+  const unitIds = prod.units.map((u) => u.id);
+  assert.ok(
+    unitIds.includes("ml") && unitIds.includes("cl") && unitIds.includes("portion") && unitIds.includes("pack"),
+  );
 });
 
 test("offline saved foods pin favorites and cap recents", () => {
   let list = [];
   for (let i = 0; i < MAX_SAVED_FOODS + 5; i++) {
-    list = upsertSavedFood(list, {
-      code: `ean_${i}`,
-      name: `Aliment ${i}`,
-      brand: "",
-      kcal100: 100,
-      prot100: 10,
-      fat100: 2,
-      carb100: 10,
-      units: [{ id: "g", label: "g", gramsPerUnit: 1, metricUnit: "g", defaultQty: 100, isMetric: true }]
-    }, { nowMs: 1000 + i });
+    list = upsertSavedFood(
+      list,
+      {
+        code: `ean_${i}`,
+        name: `Aliment ${i}`,
+        brand: "",
+        kcal100: 100,
+        prot100: 10,
+        fat100: 2,
+        carb100: 10,
+        units: [
+          {
+            id: "g",
+            label: "g",
+            gramsPerUnit: 1,
+            metricUnit: "g",
+            defaultQty: 100,
+            isMetric: true,
+          },
+        ],
+      },
+      { nowMs: 1000 + i },
+    );
   }
   assert.equal(list.length, MAX_SAVED_FOODS);
   list = toggleFavoriteFood(list, list[list.length - 1], 99999);
@@ -186,7 +203,11 @@ test("offline saved foods pin favorites and cap recents", () => {
 });
 
 test("AES-GCM encryption round-trip works and rejects wrong password", async () => {
-  const payload = { app: "plan-alimentaire-seche", version: 2, data: { meals: [], measures: [] } };
+  const payload = {
+    app: "plan-alimentaire-seche",
+    version: 2,
+    data: { meals: [], measures: [] },
+  };
   const enc = await encryptBackupPayload(payload, "MonSuperMotDePasse!");
   assert.equal(enc.app, "plan-alimentaire-seche-encrypted");
   const dec = await decryptBackupPayload(enc, "MonSuperMotDePasse!");
@@ -199,8 +220,12 @@ test("demo snapshot contains valid meals, measures and chia recipes", () => {
   assert.equal(snap.isDemoMode, true);
   assert.equal(snap.measures.length, 21);
   assert.ok(snap.meals.length >= 50);
-  snap.meals.forEach((m, i) => validateMealEntry(m, i));
-  snap.measures.forEach((m, i) => validateMeasureEntry(m, i));
+  snap.meals.forEach((m, i) => {
+    validateMealEntry(m, i);
+  });
+  snap.measures.forEach((m, i) => {
+    validateMeasureEntry(m, i);
+  });
   assert.equal(mainBatches.length, 4);
   assert.equal(snackRotations.length, 4);
 });
@@ -222,7 +247,7 @@ test("computeTargets clamps calories at 1200 kcal floor on extreme deficit", () 
     deficitTrain: 600,
     deficitOff: 800,
     protPerKg: 2.0,
-    fatPerKg: 0.8
+    fatPerKg: 0.8,
   };
   const res = computeTargets(lowProf, "plateau2");
   assert.equal(res.kcalTrain, 1200);
@@ -242,7 +267,7 @@ test("validateProfile accepts optional musclePct and enforces bounds", () => {
     deficitTrain: 350,
     deficitOff: 600,
     protPerKg: 2.0,
-    fatPerKg: 0.8
+    fatPerKg: 0.8,
   };
   const withMuscle = validateProfile({ ...base, musclePct: 44.5 }, true);
   assert.equal(withMuscle.musclePct, 44.5);
@@ -269,7 +294,7 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     deficitOff: 625,
     protPerKg: 2.0,
     fatPerKg: 0.8,
-    startDate: "2026-12-01"
+    startDate: "2026-12-01",
   };
 
   // Day 10 in s1_s3 -> no suggestion yet, 11 days remaining
@@ -277,8 +302,11 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     profile: prof,
     metaPhase: "s1_s3",
     phaseStartedAt: "2026-12-01",
-    measures: [{ date: "2026-12-01", weight: 86 }, { date: "2026-12-11", weight: 85.2 }],
-    todayYmd: "2026-12-11"
+    measures: [
+      { date: "2026-12-01", weight: 86 },
+      { date: "2026-12-11", weight: 85.2 },
+    ],
+    todayYmd: "2026-12-11",
   });
   assert.equal(d10.suggestion, null);
   assert.equal(d10.daysUntilNext, 11);
@@ -288,8 +316,11 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     profile: prof,
     metaPhase: "s1_s3",
     phaseStartedAt: "2026-12-01",
-    measures: [{ date: "2026-12-08", weight: 84.5 }, { date: "2026-12-22", weight: 84.4 }],
-    todayYmd: "2026-12-22"
+    measures: [
+      { date: "2026-12-08", weight: 84.5 },
+      { date: "2026-12-22", weight: 84.4 },
+    ],
+    todayYmd: "2026-12-22",
   });
   assert.equal(d21Flat.suggestion.nextPhase, "plateau1");
   assert.equal(d21Flat.suggestion.urgency, "recommended");
@@ -299,8 +330,11 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     profile: prof,
     metaPhase: "s1_s3",
     phaseStartedAt: "2026-12-01",
-    measures: [{ date: "2026-12-08", weight: 85.0 }, { date: "2026-12-22", weight: 83.8 }],
-    todayYmd: "2026-12-22"
+    measures: [
+      { date: "2026-12-08", weight: 85.0 },
+      { date: "2026-12-22", weight: 83.8 },
+    ],
+    todayYmd: "2026-12-22",
   });
   assert.equal(d21Loss.suggestion.nextPhase, "plateau1");
   assert.equal(d21Loss.suggestion.urgency, "info");
@@ -310,8 +344,11 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     profile: prof,
     metaPhase: "plateau1",
     phaseStartedAt: "2026-12-10",
-    measures: [{ date: "2026-12-15", weight: 83.0 }, { date: "2026-12-31", weight: 82.9 }],
-    todayYmd: "2026-12-31"
+    measures: [
+      { date: "2026-12-15", weight: 83.0 },
+      { date: "2026-12-31", weight: 82.9 },
+    ],
+    todayYmd: "2026-12-31",
   });
   assert.equal(p1ToP2.suggestion.nextPhase, "plateau2");
 
@@ -321,7 +358,7 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     metaPhase: "plateau1",
     phaseStartedAt: "2026-12-20",
     measures: [],
-    todayYmd: "2026-12-31"
+    todayYmd: "2026-12-31",
   });
   assert.equal(s8Break.suggestion.nextPhase, "diet_break");
 
@@ -331,7 +368,7 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     metaPhase: "diet_break",
     phaseStartedAt: "2026-12-17",
     measures: [],
-    todayYmd: "2026-12-31"
+    todayYmd: "2026-12-31",
   });
   assert.equal(dbDone.suggestion.nextPhase, "plateau1");
   assert.equal(dbDone.suggestion.urgency, "recommended");
@@ -342,7 +379,7 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     metaPhase: "plateau1",
     phaseStartedAt: "2026-12-20",
     measures: [{ date: "2026-12-31", weight: 80.1 }],
-    todayYmd: "2026-12-31"
+    todayYmd: "2026-12-31",
   });
   assert.equal(goalHit.suggestion.nextPhase, "reverse");
   assert.equal(goalHit.suggestion.urgency, "recommended");
@@ -353,7 +390,7 @@ test("evaluatePhaseTimeline suggests transitions across time windows and weight 
     metaPhase: "reverse",
     phaseStartedAt: "2026-12-24",
     measures: [{ date: "2026-12-31", weight: 80.0 }],
-    todayYmd: "2026-12-31"
+    todayYmd: "2026-12-31",
   });
   assert.equal(revStep.suggestion.nextPhase, null);
 });
@@ -373,19 +410,22 @@ test("validateBackupObject accepts optional phaseStartedAt and profile.startDate
 });
 
 test("validateProfile infers configured=true for legacy complete bio profiles", () => {
-  const legacy = validateProfile({
-    sex: "female",
-    age: 29,
-    heightCm: 165,
-    weightKg: 64,
-    targetWeightKg: 59,
-    activity: 1.375,
-    trainDays: 3,
-    deficitTrain: 300,
-    deficitOff: 500,
-    protPerKg: 1.9,
-    fatPerKg: 0.8
-  }, false);
+  const legacy = validateProfile(
+    {
+      sex: "female",
+      age: 29,
+      heightCm: 165,
+      weightKg: 64,
+      targetWeightKg: 59,
+      activity: 1.375,
+      trainDays: 3,
+      deficitTrain: 300,
+      deficitOff: 500,
+      protPerKg: 1.9,
+      fatPerKg: 0.8,
+    },
+    false,
+  );
   assert.equal(legacy.configured, true);
 });
 
@@ -398,8 +438,14 @@ test("computeFoodMacros supports perServing and gramsPerUnit modes", () => {
 
   const byServing = computeFoodMacros(
     item,
-    { id: "portion", gramsPerUnit: null, perServing: { kcal: 95, p: 4.5, l: 2, g: 12 }, metricUnit: "g", isMetric: false },
-    2
+    {
+      id: "portion",
+      gramsPerUnit: null,
+      perServing: { kcal: 95, p: 4.5, l: 2, g: 12 },
+      metricUnit: "g",
+      isMetric: false,
+    },
+    2,
   );
   assert.equal(byServing.kcal, 190);
   assert.equal(byServing.prot, 9);
@@ -419,15 +465,18 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
       return new Response(JSON.stringify({ id: fakeGistId, updated_at: "2026-12-31T00:00:00Z" }), { status: 201 });
     }
     if (url === `https://api.github.com/gists/${fakeGistId}`) {
-      return new Response(JSON.stringify({
-        files: {
-          "suivi_poids_encrypted.json": {
-            truncated: true,
-            raw_url: "https://gist.githubusercontent.com/mock/raw/file.json",
-            content: "{}"
-          }
-        }
-      }), { status: 200 });
+      return new Response(
+        JSON.stringify({
+          files: {
+            "suivi_poids_encrypted.json": {
+              truncated: true,
+              raw_url: "https://gist.githubusercontent.com/mock/raw/file.json",
+              content: "{}",
+            },
+          },
+        }),
+        { status: 200 },
+      );
     }
     if (url === "https://gist.githubusercontent.com/mock/raw/file.json") {
       return new Response(storedContent, { status: 200 });
@@ -440,7 +489,7 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
       token: "test_token_placeholder",
       gistId: "",
       passphrase: "PassphraseLongue123!",
-      backupObj: backup
+      backupObj: backup,
     });
     assert.equal(pushed.gistId, fakeGistId);
     assert.ok(storedContent.includes("AES-GCM-256"));
@@ -448,7 +497,7 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     const pulled = await pullEncryptedGist({
       token: "test_token_placeholder",
       gistId: fakeGistId,
-      passphrase: "PassphraseLongue123!"
+      passphrase: "PassphraseLongue123!",
     });
     assert.equal(pulled.version, 2);
     assert.equal(pulled.data.measures.length, backup.data.measures.length);

@@ -1,5 +1,5 @@
-import { formatQty } from "./utils.js";
 import { getActivePhase } from "./calculator.js";
+import { formatQty } from "./utils.js";
 
 export const mainBatches = [
   {

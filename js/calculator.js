@@ -1,4 +1,14 @@
-import { round5, round25, formatInt, formatDec, getTodayYmd, addDaysYmd, diffDaysYmd, isValidCalendarDate, parseOptionalBound } from "./utils.js";
+import {
+  addDaysYmd,
+  diffDaysYmd,
+  formatDec,
+  formatInt,
+  getTodayYmd,
+  isValidCalendarDate,
+  parseOptionalBound,
+  round5,
+  round25,
+} from "./utils.js";
 
 export const DEFAULT_PROFILE = {
   configured: false,
@@ -18,7 +28,7 @@ export const DEFAULT_PROFILE = {
   deficitOff: 625,
   protPerKg: 2.0,
   fatPerKg: 0.8,
-  startDate: null
+  startDate: null,
 };
 
 export const VALID_ACTIVITIES = [1.2, 1.375, 1.55, 1.6, 1.725];
@@ -32,27 +42,27 @@ export const META_PHASES = {
     fatMult: 1.0,
     kcalDelta: 0,
     useMaintenance: false,
-    desc: "Déficit de départ : quantités de référence (glucides 100 %, lipides 100 %, protéines & légumes 100 %)."
+    desc: "Déficit de départ : quantités de référence (glucides 100 %, lipides 100 %, protéines & légumes 100 %).",
   },
   plateau1: {
     id: "plateau1",
     label: "Plateau 1 (-175 kcal)",
     shortLabel: "Plateau 1",
     carbMult: 0.85,
-    fatMult: 0.90,
+    fatMult: 0.9,
     kcalDelta: -175,
     useMaintenance: false,
-    desc: "14–21 j sans baisse : glucides ×0,85, lipides ×0,90 ; protéines & légumes maintenus à 100 %."
+    desc: "14–21 j sans baisse : glucides ×0,85, lipides ×0,90 ; protéines & légumes maintenus à 100 %.",
   },
   plateau2: {
     id: "plateau2",
     label: "Plateau 2 (Plancher)",
     shortLabel: "Plateau 2",
     carbMult: 0.72,
-    fatMult: 0.80,
+    fatMult: 0.8,
     kcalDelta: -325,
     useMaintenance: false,
-    desc: "Plancher mi-parcours : glucides ×0,72, lipides ×0,80 ; protéines & légumes maintenus à 100 %."
+    desc: "Plancher mi-parcours : glucides ×0,72, lipides ×0,80 ; protéines & légumes maintenus à 100 %.",
   },
   diet_break: {
     id: "diet_break",
@@ -62,18 +72,18 @@ export const META_PHASES = {
     fatMult: 1.05,
     kcalDelta: 0,
     useMaintenance: true,
-    desc: "7–14 j à maintenance : glucides ×1,22, lipides ×1,05 ; protéines & légumes maintenus à 100 %."
+    desc: "7–14 j à maintenance : glucides ×1,22, lipides ×1,05 ; protéines & légumes maintenus à 100 %.",
   },
   reverse: {
     id: "reverse",
     label: "Reverse Exit (+175 kcal)",
     shortLabel: "Reverse",
     carbMult: 1.12,
-    fatMult: 1.00,
+    fatMult: 1.0,
     kcalDelta: 175,
     useMaintenance: false,
-    desc: "Sortie progressive : glucides ×1,12, lipides ×1,00 ; protéines & légumes maintenus à 100 %."
-  }
+    desc: "Sortie progressive : glucides ×1,12, lipides ×1,00 ; protéines & légumes maintenus à 100 %.",
+  },
 };
 
 export const META_PHASE_ORDER = ["s1_s3", "plateau1", "plateau2", "diet_break", "reverse"];
@@ -109,7 +119,7 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   }
 
   const activity = Number(raw.activity);
-  if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) throw new Error("Niveau d'activité invalide.");
+  if (!VALID_ACTIVITIES.some((v) => Math.abs(v - activity) < 0.0001)) throw new Error("Niveau d'activité invalide.");
 
   const tdeeRaw = parseOptionalBound(raw.tdeeOverride, 1000, 7000, "TDEE manuel (kcal)");
   const tdeeOverride = tdeeRaw === null ? null : Math.round(tdeeRaw);
@@ -134,7 +144,8 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     legacyOff = Math.max(0, Math.min(1200, Math.round(baseDef + delta)));
   }
 
-  const hasDefTrain = raw.deficitTrain !== undefined && raw.deficitTrain !== null && String(raw.deficitTrain).trim() !== "";
+  const hasDefTrain =
+    raw.deficitTrain !== undefined && raw.deficitTrain !== null && String(raw.deficitTrain).trim() !== "";
   const hasDefOff = raw.deficitOff !== undefined && raw.deficitOff !== null && String(raw.deficitOff).trim() !== "";
   const deficitTrain = hasDefTrain ? Number(raw.deficitTrain) : legacyTrain;
   const deficitOff = hasDefOff ? Number(raw.deficitOff) : legacyOff;
@@ -146,9 +157,11 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   }
 
   const protPerKg = Number(raw.protPerKg);
-  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8) throw new Error("Protéines hors bornes (1,2–2,8 g/kg).");
+  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8)
+    throw new Error("Protéines hors bornes (1,2–2,8 g/kg).");
   const fatPerKg = Number(raw.fatPerKg);
-  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) throw new Error("Lipides hors bornes (0,5–1,5 g/kg).");
+  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5)
+    throw new Error("Lipides hors bornes (0,5–1,5 g/kg).");
 
   let startDate = null;
   if (raw.startDate !== undefined && raw.startDate !== null && String(raw.startDate).trim() !== "") {
@@ -177,7 +190,7 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     deficitOff: Math.round(deficitOff),
     protPerKg,
     fatPerKg,
-    startDate
+    startDate,
   };
 }
 
@@ -194,9 +207,15 @@ export function validateMeasureEntry(m, idx = 0) {
   const water = Number(m.water || 0);
   const lean = Number(m.lean || 0);
   if (
-    !Number.isFinite(fat) || fat < 0 || fat > 70 ||
-    !Number.isFinite(muscle) || muscle < 0 || muscle > 95 ||
-    !Number.isFinite(water) || water < 0 || water > 85
+    !Number.isFinite(fat) ||
+    fat < 0 ||
+    fat > 70 ||
+    !Number.isFinite(muscle) ||
+    muscle < 0 ||
+    muscle > 95 ||
+    !Number.isFinite(water) ||
+    water < 0 ||
+    water > 85
   ) {
     throw new Error(`Pourcentages hors bornes sur la mesure #${idx + 1}.`);
   }
@@ -204,13 +223,16 @@ export function validateMeasureEntry(m, idx = 0) {
     throw new Error(`Masse maigre invalide sur la mesure #${idx + 1} (doit être inférieure au poids).`);
   }
   return {
-    id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+    id:
+      typeof m.id === "string" && m.id.trim()
+        ? m.id.trim()
+        : `m_${m.date}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
     date: m.date,
     weight,
     fat,
     muscle,
     lean,
-    water
+    water,
   };
 }
 
@@ -234,11 +256,12 @@ export function validateMealEntry(m, idx = 0) {
   if (!Number.isFinite(g) || g < 0 || g > 1500) {
     throw new Error(`Glucides invalides sur le repas #${idx + 1}.`);
   }
-  const dateStr = (typeof m.date === "string" && isValidCalendarDate(m.date)) ? m.date : getTodayYmd();
+  const dateStr = typeof m.date === "string" && isValidCalendarDate(m.date) ? m.date : getTodayYmd();
   const source = m.source === "plan" ? "plan" : "extra";
-  const id = (typeof m.id === "string" && m.id.trim())
-    ? m.id.trim()
-    : `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
+  const id =
+    typeof m.id === "string" && m.id.trim()
+      ? m.id.trim()
+      : `ml_${dateStr}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
   return { id, date: dateStr, name: m.name.trim(), kcal, p, l, g, source };
 }
 
@@ -264,17 +287,26 @@ export function getProfileMusclePct(prof) {
   return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
 }
 
-export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], todayYmd = getTodayYmd() }) {
-  if (!profile || !profile.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
+export function evaluatePhaseTimeline({
+  profile,
+  metaPhase = "s1_s3",
+  phaseStartedAt = "",
+  measures = [],
+  todayYmd = getTodayYmd(),
+}) {
+  if (!profile?.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
     return null;
   }
   const chrono = Array.isArray(measures)
-    ? [...measures].filter(m => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
+    ? [...measures]
+        .filter((m) => m && isValidCalendarDate(m.date) && typeof m.weight === "number" && m.weight > 0)
+        .sort((a, b) => a.date.localeCompare(b.date))
     : [];
 
-  const validProfileStart = (typeof profile.startDate === "string" && isValidCalendarDate(profile.startDate)) ? profile.startDate : "";
-  const validPhaseStart = (typeof phaseStartedAt === "string" && isValidCalendarDate(phaseStartedAt)) ? phaseStartedAt : "";
+  const validProfileStart =
+    typeof profile.startDate === "string" && isValidCalendarDate(profile.startDate) ? profile.startDate : "";
+  const validPhaseStart =
+    typeof phaseStartedAt === "string" && isValidCalendarDate(phaseStartedAt) ? phaseStartedAt : "";
   const planStart = validProfileStart || validPhaseStart || (chrono.length ? chrono[0].date : "");
   if (!planStart) return null;
   const phaseStart = validPhaseStart || planStart;
@@ -285,8 +317,8 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
 
   const latest = chrono.length ? chrono[chrono.length - 1] : null;
   const windowStart = addDaysYmd(todayYmd, -14);
-  const inWindow = chrono.filter(m => m.date >= windowStart && m.date <= todayYmd);
-  const refMeasure = inWindow.length >= 2 ? inWindow[0] : (chrono.length >= 2 ? chrono[0] : null);
+  const inWindow = chrono.filter((m) => m.date >= windowStart && m.date <= todayYmd);
+  const refMeasure = inWindow.length >= 2 ? inWindow[0] : chrono.length >= 2 ? chrono[0] : null;
 
   let trendKg = null;
   let trendSpanDays = 0;
@@ -301,9 +333,8 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
   const targetReached = Boolean(latest && latest.weight <= profile.targetWeightKg + 0.2);
   const midWeight = (profile.weightKg + profile.targetWeightKg) / 2;
   const nearMidway = Boolean(latest && latest.weight <= midWeight + 0.5);
-  const trendTxt = trendKg !== null
-    ? `${trendKg > 0 ? "+" : ""}${formatDec(trendKg, 1)} kg sur ${trendSpanDays} j`
-    : "";
+  const trendTxt =
+    trendKg !== null ? `${trendKg > 0 ? "+" : ""}${formatDec(trendKg, 1)} kg sur ${trendSpanDays} j` : "";
 
   let nextMilestoneDays = 21;
   let nextMilestoneLabel = "Plateau 1";
@@ -336,19 +367,21 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
       title: "Objectif de poids atteint",
       reason: `Votre dernière pesée (${formatDec(latest.weight, 1)} kg) atteint votre cible (${formatDec(profile.targetWeightKg, 1)} kg). Passez en Reverse Exit pour stabiliser progressivement.`,
       ctaLabel: "Passer en Reverse Exit",
-      urgency: "recommended"
+      urgency: "recommended",
     };
   } else if (metaPhase === "s1_s3" && daysInPhase >= 21) {
     const weeks = Math.floor(daysInPhase / 7);
     const detail = trendTxt
-      ? (isPlateau ? ` Tendance récente quasi stable (${trendTxt}) : plateau confirmé.` : ` Tendance récente : ${trendTxt} — si la perte continue, vous pouvez aussi rester en Base 7 j de plus.`)
+      ? isPlateau
+        ? ` Tendance récente quasi stable (${trendTxt}) : plateau confirmé.`
+        : ` Tendance récente : ${trendTxt} — si la perte continue, vous pouvez aussi rester en Base 7 j de plus.`
       : " Vérifiez la moyenne glissante sur 14 j avant d'ajuster.";
     suggestion = {
       nextPhase: "plateau1",
       title: `Cap des ${weeks} sem. en phase Base`,
       reason: `Phase S1–S3 active depuis ${daysInPhase} j (${weeks} sem.).${detail}`,
       ctaLabel: "Passer en Plateau 1",
-      urgency: isPlateau ? "recommended" : "info"
+      urgency: isPlateau ? "recommended" : "info",
     };
   } else if (metaPhase === "plateau1") {
     if (daysInPlan >= 56) {
@@ -357,7 +390,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
         title: `Semaine ${weekInPlan} atteinte (fenêtre Diet Break)`,
         reason: `Vous êtes à ${daysInPlan} j de déficit cumulé. Un Diet Break de 7–14 j à maintenance aide à recharger le NEAT et les performances.`,
         ctaLabel: "Passer en Diet Break",
-        urgency: "info"
+        urgency: "info",
       };
     } else if (daysInPhase >= 21) {
       const weeks = Math.floor(daysInPhase / 7);
@@ -368,7 +401,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
         title: `Cap des ${weeks} sem. en Plateau 1`,
         reason: `Phase Plateau 1 active depuis ${daysInPhase} j (${weeks} sem.).${midTxt}${trTxt} Vous pouvez passer au palier Plateau 2 (plancher).`,
         ctaLabel: "Passer en Plateau 2",
-        urgency: isPlateau ? "recommended" : "info"
+        urgency: isPlateau ? "recommended" : "info",
       };
     }
   } else if (metaPhase === "plateau2" && (daysInPhase >= 21 || daysInPlan >= 56)) {
@@ -377,17 +410,18 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
       title: "Pause métabolique recommandée",
       reason: `Phase plancher depuis ${daysInPhase} j (${daysInPlan} j au total). Envisagez 7–14 j de Diet Break à maintenance pour limiter la fatigue.`,
       ctaLabel: "Passer en Diet Break",
-      urgency: "recommended"
+      urgency: "recommended",
     };
   } else if (metaPhase === "diet_break" && daysInPhase >= 10) {
     suggestion = {
       nextPhase: "plateau1",
       title: `Diet Break de ${daysInPhase} j`,
-      reason: daysInPhase >= 14
-        ? `Vous avez atteint 14 j de maintenance. Vous pouvez reprendre la sèche en Plateau 1.`
-        : `Déjà ${daysInPhase} j de Diet Break (fenêtre conseillée : 7–14 j). Préparez la reprise en Plateau 1.`,
+      reason:
+        daysInPhase >= 14
+          ? `Vous avez atteint 14 j de maintenance. Vous pouvez reprendre la sèche en Plateau 1.`
+          : `Déjà ${daysInPhase} j de Diet Break (fenêtre conseillée : 7–14 j). Préparez la reprise en Plateau 1.`,
       ctaLabel: "Reprendre en Plateau 1",
-      urgency: daysInPhase >= 14 ? "recommended" : "info"
+      urgency: daysInPhase >= 14 ? "recommended" : "info",
     };
   } else if (metaPhase === "reverse" && daysInPhase >= 7) {
     suggestion = {
@@ -395,7 +429,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
       title: "Palier hebdomadaire Reverse Exit",
       reason: `${daysInPhase} j écoulés depuis le début de la phase Reverse. Réduisez votre déficit de 150–200 kcal (ajoutés en glucides) cette semaine.`,
       ctaLabel: "Ouvrir le Calculateur",
-      urgency: "info"
+      urgency: "info",
     };
   }
 
@@ -411,7 +445,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
     trendKg,
     trendSpanDays,
     isPlateau,
-    suggestion
+    suggestion,
   };
 }
 
@@ -423,10 +457,14 @@ export function getChartMetricValue(m, metric) {
 export function computeTargets(prof, phaseId = "s1_s3") {
   if (
     !prof ||
-    typeof prof.age !== "number" || !Number.isFinite(prof.age) ||
-    typeof prof.heightCm !== "number" || !Number.isFinite(prof.heightCm) ||
-    typeof prof.weightKg !== "number" || !Number.isFinite(prof.weightKg) ||
-    typeof prof.targetWeightKg !== "number" || !Number.isFinite(prof.targetWeightKg)
+    typeof prof.age !== "number" ||
+    !Number.isFinite(prof.age) ||
+    typeof prof.heightCm !== "number" ||
+    !Number.isFinite(prof.heightCm) ||
+    typeof prof.weightKg !== "number" ||
+    !Number.isFinite(prof.weightKg) ||
+    typeof prof.targetWeightKg !== "number" ||
+    !Number.isFinite(prof.targetWeightKg)
   ) {
     return null;
   }
@@ -446,9 +484,15 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   const baseKcalOff = Math.max(1200, round5(tdee - prof.deficitOff));
   const baseKcalAvg = Math.max(1200, round5((prof.trainDays * baseKcalTrain + offDays * baseKcalOff) / 7));
 
-  const kcalTrain = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5(tdee - prof.deficitTrain + phase.kcalDelta));
-  const kcalOff = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5(tdee - prof.deficitOff + phase.kcalDelta));
-  const kcalAvg = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5((prof.trainDays * kcalTrain + offDays * kcalOff) / 7));
+  const kcalTrain = phase.useMaintenance
+    ? Math.max(1200, round5(tdee))
+    : Math.max(1200, round5(tdee - prof.deficitTrain + phase.kcalDelta));
+  const kcalOff = phase.useMaintenance
+    ? Math.max(1200, round5(tdee))
+    : Math.max(1200, round5(tdee - prof.deficitOff + phase.kcalDelta));
+  const kcalAvg = phase.useMaintenance
+    ? Math.max(1200, round5(tdee))
+    : Math.max(1200, round5((prof.trainDays * kcalTrain + offDays * kcalOff) / 7));
 
   const avgDeficit = Math.round(tdee - kcalAvg);
   const trainDeficitEff = Math.round(tdee - kcalTrain);
@@ -456,36 +500,66 @@ export function computeTargets(prof, phaseId = "s1_s3") {
 
   const p = Math.max(40, round5(prof.weightKg * prof.protPerKg));
   const l = Math.max(30, round5(prof.weightKg * prof.fatPerKg * phase.fatMult));
-  const gAvg = Math.max(50, round5((kcalAvg - (p * 4) - (l * 9)) / 4));
-  const gTrain = Math.max(50, round5((kcalTrain - (p * 4) - (l * 9)) / 4));
-  const gOff = Math.max(50, round5((kcalOff - (p * 4) - (l * 9)) / 4));
+  const gAvg = Math.max(50, round5((kcalAvg - p * 4 - l * 9) / 4));
+  const gTrain = Math.max(50, round5((kcalTrain - p * 4 - l * 9) / 4));
+  const gOff = Math.max(50, round5((kcalOff - p * 4 - l * 9) / 4));
   const calcKcal = p * 4 + l * 9 + gAvg * 4;
   const pPct = Math.round(((p * 4) / calcKcal) * 100);
   const lPct = Math.round(((l * 9) / calcKcal) * 100);
   const gPct = 100 - pPct - lPct;
 
   const phaseTag = phase.id !== "s1_s3" ? ` · Phase ${phase.shortLabel}` : "";
-  const fmtDelta = (d) => d >= 0 ? `-${formatInt(d)}` : `+${formatInt(Math.abs(d))}`;
+  const fmtDelta = (d) => (d >= 0 ? `-${formatInt(d)}` : `+${formatInt(Math.abs(d))}`);
 
   const avg = {
-    kcal: kcalAvg, p, l, g: gAvg, deficit: avgDeficit,
-    sub: `Déficit moyen ${fmtDelta(avgDeficit)} kcal/j (TDEE ${formatInt(tdee)} kcal)${phaseTag}`
+    kcal: kcalAvg,
+    p,
+    l,
+    g: gAvg,
+    deficit: avgDeficit,
+    sub: `Déficit moyen ${fmtDelta(avgDeficit)} kcal/j (TDEE ${formatInt(tdee)} kcal)${phaseTag}`,
   };
   const train = {
-    kcal: kcalTrain, p, l, g: gTrain, deficit: trainDeficitEff,
-    sub: `${prof.trainDays}×/sem — écart ${fmtDelta(trainDeficitEff)} kcal/j (glucides majorés)${phaseTag}`
+    kcal: kcalTrain,
+    p,
+    l,
+    g: gTrain,
+    deficit: trainDeficitEff,
+    sub: `${prof.trainDays}×/sem — écart ${fmtDelta(trainDeficitEff)} kcal/j (glucides majorés)${phaseTag}`,
   };
   const off = {
-    kcal: kcalOff, p, l, g: gOff, deficit: offDeficitEff,
-    sub: `${offDays}×/sem — écart ${fmtDelta(offDeficitEff)} kcal/j (protéines stables)${phaseTag}`
+    kcal: kcalOff,
+    p,
+    l,
+    g: gOff,
+    deficit: offDeficitEff,
+    sub: `${offDays}×/sem — écart ${fmtDelta(offDeficitEff)} kcal/j (protéines stables)${phaseTag}`,
   };
 
   return {
-    bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
-    deficit: avgDeficit, deficitTrain: trainDeficitEff, deficitOff: offDeficitEff,
-    kcalAvg, baseKcalAvg, calcKcal, phase,
-    p, l, g: gAvg, pPct, lPct, gPct,
-    trainDays: prof.trainDays, offDays,
-    avg, train, off
+    bmr,
+    bmrMethod,
+    leanKg,
+    tdee,
+    tdeeAuto,
+    hasManualTdee,
+    deficit: avgDeficit,
+    deficitTrain: trainDeficitEff,
+    deficitOff: offDeficitEff,
+    kcalAvg,
+    baseKcalAvg,
+    calcKcal,
+    phase,
+    p,
+    l,
+    g: gAvg,
+    pPct,
+    lPct,
+    gPct,
+    trainDays: prof.trainDays,
+    offDays,
+    avg,
+    train,
+    off,
   };
 }

@@ -15,7 +15,7 @@ function base64ToBytes(b64) {
 }
 
 function getCrypto() {
-  if (!globalThis.crypto || !globalThis.crypto.subtle) {
+  if (!globalThis.crypto?.subtle) {
     throw new Error("Chiffrement Web Crypto indisponible dans ce contexte (HTTPS requis).");
   }
   return globalThis.crypto;
@@ -24,19 +24,13 @@ function getCrypto() {
 async function deriveAesKey(passphrase, salt, iterations, usages) {
   const cryptoApi = getCrypto();
   const enc = new TextEncoder();
-  const keyMaterial = await cryptoApi.subtle.importKey(
-    "raw",
-    enc.encode(passphrase),
-    "PBKDF2",
-    false,
-    ["deriveKey"]
-  );
+  const keyMaterial = await cryptoApi.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
   return cryptoApi.subtle.deriveKey(
     { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
     keyMaterial,
     { name: "AES-GCM", length: 256 },
     false,
-    usages
+    usages,
   );
 }
 
@@ -59,7 +53,7 @@ export async function encryptBackupPayload(backupObj, passphrase) {
     iterations: DEFAULT_ITERATIONS,
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(cipherBuf))
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
   };
 }
 
@@ -127,18 +121,18 @@ export async function pushEncryptedGist({ token, gistId, passphrase, backupObj }
     public: false,
     files: {
       [GIST_FILENAME]: {
-        content: JSON.stringify(envelope, null, 2)
-      }
-    }
+        content: JSON.stringify(envelope, null, 2),
+      },
+    },
   };
   const res = await fetchWithTimeout(url, {
     method,
     headers: {
-      "Authorization": `Bearer ${cleanToken}`,
-      "Accept": "application/vnd.github+json",
-      "Content-Type": "application/json"
+      Authorization: `Bearer ${cleanToken}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -150,7 +144,10 @@ export async function pushEncryptedGist({ token, gistId, passphrase, backupObj }
     throw new Error(`Échec de synchronisation GitHub (HTTP ${res.status}).`);
   }
   const data = await res.json();
-  return { gistId: String(data.id || cleanGistId), updatedAt: String(data.updated_at || new Date().toISOString()) };
+  return {
+    gistId: String(data.id || cleanGistId),
+    updatedAt: String(data.updated_at || new Date().toISOString()),
+  };
 }
 
 export async function pullEncryptedGist({ token, gistId, passphrase }) {
@@ -162,9 +159,9 @@ export async function pullEncryptedGist({ token, gistId, passphrase }) {
   }
   const res = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(cleanGistId)}`, {
     headers: {
-      "Authorization": `Bearer ${cleanToken}`,
-      "Accept": "application/vnd.github+json"
-    }
+      Authorization: `Bearer ${cleanToken}`,
+      Accept: "application/vnd.github+json",
+    },
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -176,7 +173,7 @@ export async function pullEncryptedGist({ token, gistId, passphrase }) {
     throw new Error(`Échec de récupération GitHub (HTTP ${res.status}).`);
   }
   const data = await res.json();
-  const file = data && data.files ? data.files[GIST_FILENAME] : null;
+  const file = data?.files ? data.files[GIST_FILENAME] : null;
   if (!file) throw new Error(`Fichier ${GIST_FILENAME} absent du Gist.`);
   let contentText = file.content;
   if (file.truncated && file.raw_url) {

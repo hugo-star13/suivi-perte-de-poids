@@ -7,7 +7,7 @@ export function createBarcodeScannerController({
   onDetected,
   onUnsupported,
   onNotify,
-  onVisibilityChange
+  onVisibilityChange,
 }) {
   let scannerStream = null;
   let scannerRafId = null;
@@ -22,8 +22,10 @@ export function createBarcodeScannerController({
         if (typeof window.BarcodeDetector.getSupportedFormats === "function") {
           const supported = await window.BarcodeDetector.getSupportedFormats();
           if (Array.isArray(supported) && supported.includes("ean_13")) {
-            const fmts = wanted.filter(f => supported.includes(f));
-            return new window.BarcodeDetector({ formats: fmts.length ? fmts : wanted });
+            const fmts = wanted.filter((f) => supported.includes(f));
+            return new window.BarcodeDetector({
+              formats: fmts.length ? fmts : wanted,
+            });
           }
         } else {
           return new window.BarcodeDetector({ formats: wanted });
@@ -32,8 +34,8 @@ export function createBarcodeScannerController({
     }
     if (!scannerDetectorPromise) {
       scannerDetectorPromise = import("https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/ponyfill.min.js")
-        .then(mod => new mod.BarcodeDetector({ formats: wanted }))
-        .catch(err => {
+        .then((mod) => new mod.BarcodeDetector({ formats: wanted }))
+        .catch((err) => {
           scannerDetectorPromise = null;
           throw err;
         });
@@ -44,12 +46,16 @@ export function createBarcodeScannerController({
   function releaseStream() {
     if (scannerStream) {
       try {
-        scannerStream.getTracks().forEach(t => t.stop());
+        scannerStream.getTracks().forEach((t) => {
+          t.stop();
+        });
       } catch (_) {}
       scannerStream = null;
     }
     if (videoEl) {
-      try { videoEl.pause(); } catch (_) {}
+      try {
+        videoEl.pause();
+      } catch (_) {}
       videoEl.srcObject = null;
     }
   }
@@ -66,9 +72,10 @@ export function createBarcodeScannerController({
       modalEl.classList.add("hidden");
       if (typeof onVisibilityChange === "function") onVisibilityChange(false);
       if (restoreFocus && focusInside) {
-        const target = (lastFocusedBeforeScanner && document.contains(lastFocusedBeforeScanner))
-          ? lastFocusedBeforeScanner
-          : triggerBtnEl;
+        const target =
+          lastFocusedBeforeScanner && document.contains(lastFocusedBeforeScanner)
+            ? lastFocusedBeforeScanner
+            : triggerBtnEl;
         if (target && typeof target.focus === "function") target.focus();
       }
     }
@@ -76,10 +83,16 @@ export function createBarcodeScannerController({
   }
 
   async function open() {
-    if (!window.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    if (
+      !window.isSecureContext ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function"
+    ) {
       if (typeof onNotify === "function") onNotify("Caméra indisponible (HTTPS requis)");
       if (typeof onUnsupported === "function") {
-        onUnsupported("Scanner caméra indisponible sur ce navigateur (HTTPS requis). Saisissez le code-barres manuellement.");
+        onUnsupported(
+          "Scanner caméra indisponible sur ce navigateur (HTTPS requis). Saisissez le code-barres manuellement.",
+        );
       }
       return;
     }
@@ -95,7 +108,7 @@ export function createBarcodeScannerController({
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" } },
-        audio: false
+        audio: false,
       });
     } catch (_) {
       if (mySession !== scannerSessionId) return;
@@ -103,7 +116,11 @@ export function createBarcodeScannerController({
       return;
     }
     if (mySession !== scannerSessionId) {
-      try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      try {
+        stream.getTracks().forEach((t) => {
+          t.stop();
+        });
+      } catch (_) {}
       return;
     }
     scannerStream = stream;
@@ -120,7 +137,8 @@ export function createBarcodeScannerController({
     } catch (_) {
       if (mySession !== scannerSessionId) return;
       releaseStream();
-      statusEl.textContent = "Lecteur de code-barres indisponible (hors ligne ou bloqué). Saisissez le code EAN manuellement.";
+      statusEl.textContent =
+        "Lecteur de code-barres indisponible (hors ligne ou bloqué). Saisissez le code EAN manuellement.";
       return;
     }
     if (mySession !== scannerSessionId) return;
@@ -134,23 +152,28 @@ export function createBarcodeScannerController({
       if (!detectBusy && ts - lastScanTs >= 150 && videoEl.readyState >= 2) {
         lastScanTs = ts;
         detectBusy = true;
-        detector.detect(videoEl).then(codes => {
-          detectBusy = false;
-          if (mySession !== scannerSessionId) return;
-          const found = Array.isArray(codes)
-            ? codes.find(c => c && /^\d{8,14}$/.test(String(c.rawValue || "").trim()))
-            : null;
-          if (found) {
-            const code = String(found.rawValue).trim();
-            if (typeof navigator.vibrate === "function") {
-              try { navigator.vibrate(40); } catch (_) {}
+        detector
+          .detect(videoEl)
+          .then((codes) => {
+            detectBusy = false;
+            if (mySession !== scannerSessionId) return;
+            const found = Array.isArray(codes)
+              ? codes.find((c) => c && /^\d{8,14}$/.test(String(c.rawValue || "").trim()))
+              : null;
+            if (found) {
+              const code = String(found.rawValue).trim();
+              if (typeof navigator.vibrate === "function") {
+                try {
+                  navigator.vibrate(40);
+                } catch (_) {}
+              }
+              stop(false);
+              if (typeof onDetected === "function") onDetected(code);
             }
-            stop(false);
-            if (typeof onDetected === "function") onDetected(code);
-          }
-        }).catch(() => {
-          detectBusy = false;
-        });
+          })
+          .catch(() => {
+            detectBusy = false;
+          });
       }
       scannerRafId = requestAnimationFrame(tick);
     };

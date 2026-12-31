@@ -1,12 +1,12 @@
-import { getTodayYmd, isValidCalendarDate, dedupeEntriesById } from "./utils.js";
 import {
   DEFAULT_PROFILE,
   META_PHASES,
-  validateProfile,
+  validateMealEntry,
   validateMeasureEntry,
-  validateMealEntry
+  validateProfile,
 } from "./calculator.js";
 import { normalizeSavedFood } from "./off.js";
+import { dedupeEntriesById, isValidCalendarDate } from "./utils.js";
 
 export const STORAGE_KEYS = {
   profile: "seche_profile",
@@ -24,7 +24,7 @@ export const STORAGE_KEYS = {
   demoMode: "seche_demo_mode",
   backupRemindDismissedAt: "seche_backup_remind_dismissed",
   gistToken: "seche_gist_token",
-  gistId: "seche_gist_id"
+  gistId: "seche_gist_id",
 };
 
 export const SYNC_STORAGE_KEYS = new Set([
@@ -39,7 +39,7 @@ export const SYNC_STORAGE_KEYS = new Set([
   STORAGE_KEYS.savedFoods,
   STORAGE_KEYS.lastBackup,
   STORAGE_KEYS.theme,
-  STORAGE_KEYS.demoMode
+  STORAGE_KEYS.demoMode,
 ]);
 
 const WIPE_STORAGE_KEYS = [
@@ -58,7 +58,7 @@ const WIPE_STORAGE_KEYS = [
   STORAGE_KEYS.demoMode,
   STORAGE_KEYS.backupRemindDismissedAt,
   STORAGE_KEYS.gistToken,
-  STORAGE_KEYS.gistId
+  STORAGE_KEYS.gistId,
 ];
 
 const IDB_NAME = "suivi_poids_db";
@@ -118,7 +118,7 @@ export function loadInitialProfile() {
 
 export function loadInitialDayType() {
   const dt = safeStorageGet(STORAGE_KEYS.dayType);
-  return (dt === "avg" || dt === "train" || dt === "off") ? dt : "avg";
+  return dt === "avg" || dt === "train" || dt === "off" ? dt : "avg";
 }
 
 export function loadInitialMetaPhase() {
@@ -140,7 +140,9 @@ export function loadInitialMeals() {
   if (!Array.isArray(saved)) return [];
   const out = [];
   saved.forEach((m, idx) => {
-    try { out.push(validateMealEntry(m, idx)); } catch (_) {}
+    try {
+      out.push(validateMealEntry(m, idx));
+    } catch (_) {}
   });
   return dedupeEntriesById(out, "ml");
 }
@@ -150,7 +152,9 @@ export function loadInitialMeasures() {
   if (!Array.isArray(saved)) return [];
   const out = [];
   saved.forEach((m, idx) => {
-    try { out.push(validateMeasureEntry(m, idx)); } catch (_) {}
+    try {
+      out.push(validateMeasureEntry(m, idx));
+    } catch (_) {}
   });
   return dedupeEntriesById(out, "m");
 }
@@ -159,7 +163,9 @@ export function loadInitialSteps() {
   const saved = safeStorageGetJson(STORAGE_KEYS.checkedSteps, {});
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
   const clean = {};
-  Object.keys(saved).forEach(k => { if (typeof saved[k] === "boolean") clean[k] = saved[k]; });
+  Object.keys(saved).forEach((k) => {
+    if (typeof saved[k] === "boolean") clean[k] = saved[k];
+  });
   return clean;
 }
 
@@ -213,7 +219,7 @@ export function persistAllState(state) {
       measures: state.measures,
       checkedSteps: state.checkedSteps,
       savedFoods: state.savedFoods || [],
-      lastBackupIso: state.lastBackupIso || ""
+      lastBackupIso: state.lastBackupIso || "",
     });
   }
 }
@@ -283,28 +289,32 @@ export async function hydrateFromIdbIfEmpty() {
     db.close();
     if (!snap || typeof snap !== "object") return false;
     const hasData = Boolean(
-      (snap.profile && snap.profile.configured) ||
-      (Array.isArray(snap.meals) && snap.meals.length > 0) ||
-      (Array.isArray(snap.measures) && snap.measures.length > 0) ||
-      (Array.isArray(snap.savedFoods) && snap.savedFoods.length > 0)
+      snap.profile?.configured ||
+        (Array.isArray(snap.meals) && snap.meals.length > 0) ||
+        (Array.isArray(snap.measures) && snap.measures.length > 0) ||
+        (Array.isArray(snap.savedFoods) && snap.savedFoods.length > 0),
     );
     if (!hasData) return false;
-    const valid = validateBackupObject({
-      app: "plan-alimentaire-seche",
-      version: 2,
-      exportedAt: snap.lastBackupIso || "",
-      data: {
-        profile: snap.profile || DEFAULT_PROFILE,
-        dayType: snap.dayType || "avg",
-        metaPhase: snap.metaPhase || "s1_s3",
-        phaseStartedAt: snap.phaseStartedAt || "",
-        rotationIdx: Number(snap.rotationIdx || 0),
-        meals: Array.isArray(snap.meals) ? snap.meals : [],
-        measures: Array.isArray(snap.measures) ? snap.measures : [],
-        checkedSteps: snap.checkedSteps || {},
-        savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : []
-      }
-    }, DEFAULT_PROFILE, "avg");
+    const valid = validateBackupObject(
+      {
+        app: "plan-alimentaire-seche",
+        version: 2,
+        exportedAt: snap.lastBackupIso || "",
+        data: {
+          profile: snap.profile || DEFAULT_PROFILE,
+          dayType: snap.dayType || "avg",
+          metaPhase: snap.metaPhase || "s1_s3",
+          phaseStartedAt: snap.phaseStartedAt || "",
+          rotationIdx: Number(snap.rotationIdx || 0),
+          meals: Array.isArray(snap.meals) ? snap.meals : [],
+          measures: Array.isArray(snap.measures) ? snap.measures : [],
+          checkedSteps: snap.checkedSteps || {},
+          savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : [],
+        },
+      },
+      DEFAULT_PROFILE,
+      "avg",
+    );
     // Re-check after async IDB read so user actions during startup are never clobbered
     if (!isLocalStateEmpty()) {
       return false;
@@ -365,8 +375,8 @@ export function buildBackupObject(state) {
       meals: state.meals,
       measures: state.measures,
       checkedSteps: state.checkedSteps,
-      savedFoods: Array.isArray(state.savedFoods) ? state.savedFoods : []
-    }
+      savedFoods: Array.isArray(state.savedFoods) ? state.savedFoods : [],
+    },
   };
 }
 
@@ -383,16 +393,22 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
   if (d.rotationIdx !== undefined && (!Number.isFinite(Number(d.rotationIdx)) || Number(d.rotationIdx) < 0)) {
     throw new Error("'rotationIdx' invalide.");
   }
-  const cleanMeals = dedupeEntriesById(d.meals.map((m, idx) => validateMealEntry(m, idx)), "ml");
-  const cleanMeasures = dedupeEntriesById(d.measures.map((m, idx) => validateMeasureEntry(m, idx)), "m");
+  const cleanMeals = dedupeEntriesById(
+    d.meals.map((m, idx) => validateMealEntry(m, idx)),
+    "ml",
+  );
+  const cleanMeasures = dedupeEntriesById(
+    d.measures.map((m, idx) => validateMeasureEntry(m, idx)),
+    "m",
+  );
   const cleanSteps = {};
   if (d.checkedSteps && typeof d.checkedSteps === "object" && !Array.isArray(d.checkedSteps)) {
-    Object.keys(d.checkedSteps).forEach(k => {
+    Object.keys(d.checkedSteps).forEach((k) => {
       if (typeof d.checkedSteps[k] === "boolean") cleanSteps[k] = d.checkedSteps[k];
     });
   }
   const nextProfile = d.profile !== undefined ? validateProfile(d.profile, false) : fallbackProfile;
-  const nextDayType = (d.dayType === "avg" || d.dayType === "train" || d.dayType === "off") ? d.dayType : fallbackDayType;
+  const nextDayType = d.dayType === "avg" || d.dayType === "train" || d.dayType === "off" ? d.dayType : fallbackDayType;
   let nextMetaPhase = "s1_s3";
   if (d.metaPhase !== undefined && d.metaPhase !== null) {
     if (typeof d.metaPhase !== "string" || !META_PHASES[d.metaPhase]) {
@@ -408,9 +424,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     }
     nextPhaseStartedAt = cleanPs;
   }
-  const cleanSavedFoods = Array.isArray(d.savedFoods)
-    ? d.savedFoods.map(normalizeSavedFood).filter(Boolean)
-    : [];
+  const cleanSavedFoods = Array.isArray(d.savedFoods) ? d.savedFoods.map(normalizeSavedFood).filter(Boolean) : [];
   return {
     profile: nextProfile,
     dayType: nextDayType,
@@ -421,7 +435,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     measures: cleanMeasures,
     checkedSteps: cleanSteps,
     savedFoods: cleanSavedFoods,
-    exportedAt: typeof obj.exportedAt === "string" && obj.exportedAt.trim() ? obj.exportedAt : new Date().toISOString()
+    exportedAt: typeof obj.exportedAt === "string" && obj.exportedAt.trim() ? obj.exportedAt : new Date().toISOString(),
   };
 }
 
