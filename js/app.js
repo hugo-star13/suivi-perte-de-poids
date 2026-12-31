@@ -6,6 +6,7 @@ import {
   formatQty,
   formatMacrosBadge,
   getTodayYmd,
+  addDaysYmd,
   isValidCalendarDate,
   formatBackupDate,
   escapeHtml,
@@ -14,11 +15,18 @@ import {
 } from "./utils.js";
 import {
   DEFAULT_PROFILE,
+  MEAL_SLOTS,
+  MEAL_SLOT_ORDER,
+  normalizeMealSlot,
   META_PHASES,
   META_PHASE_ORDER,
   getActivePhase,
   validateProfile,
   validateMeasureEntry,
+  updateMealEntry,
+  updateMeasureEntry,
+  cloneMealEntry,
+  cloneMealsForDate,
   getMeasureLeanKg,
   getProfileLeanKg,
   getProfileMusclePct,
@@ -109,6 +117,8 @@ let userInteractedOnStartup = false;
 let profileFormDirty = false;
 let lastKnownTodayYmd = getTodayYmd();
 let storageSyncTimer = null;
+let editingMealId = null;
+let editingMeasureId = null;
 
 function getStateSnapshot() {
   return {
@@ -375,7 +385,8 @@ function ensureMealIds() {
     p: Math.max(0, Number(m.p || 0)),
     l: Math.max(0, Number(m.l || 0)),
     g: Math.max(0, Number(m.g || 0)),
-    source: m.source === "plan" ? "plan" : "extra"
+    source: m.source === "plan" ? "plan" : "extra",
+    slot: normalizeMealSlot(m.slot)
   })), "ml");
 }
 
@@ -1388,27 +1399,31 @@ document.getElementById("copyJsonBtn").addEventListener("click", () => {
 function resolveWeeklyMealOption(value) {
   if (!value || typeof value !== "string") return null;
   const rot = getActiveMenuRotation(rotationIdx);
-  if (value === "rot:bf") return { label: `Petit-déj — ${rot.breakfast.name}`, recipe: rot.breakfast };
-  if (value === "rot:a:lunch") return { label: `Lot A Déjeuner — ${rot.ordered[0].lunch.title}`, recipe: rot.ordered[0].lunch };
-  if (value === "rot:a:dinner") return { label: `Lot A Dîner — ${rot.ordered[0].dinner.title}`, recipe: rot.ordered[0].dinner };
-  if (value === "rot:b:lunch") return { label: `Lot B Déjeuner — ${rot.ordered[1].lunch.title}`, recipe: rot.ordered[1].lunch };
-  if (value === "rot:b:dinner") return { label: `Lot B Dîner — ${rot.ordered[1].dinner.title}`, recipe: rot.ordered[1].dinner };
-  if (value === "rot:sn") return { label: `Collation — ${rot.snack.name}`, recipe: rot.snack };
+  if (value === "rot:bf") return { label: `Petit-déj — ${rot.breakfast.name}`, recipe: rot.breakfast, slot: "petit_dej" };
+  if (value === "rot:a:lunch") return { label: `Lot A Déjeuner — ${rot.ordered[0].lunch.title}`, recipe: rot.ordered[0].lunch, slot: "dejeuner" };
+  if (value === "rot:a:dinner") return { label: `Lot A Dîner — ${rot.ordered[0].dinner.title}`, recipe: rot.ordered[0].dinner, slot: "diner" };
+  if (value === "rot:b:lunch") return { label: `Lot B Déjeuner — ${rot.ordered[1].lunch.title}`, recipe: rot.ordered[1].lunch, slot: "dejeuner" };
+  if (value === "rot:b:dinner") return { label: `Lot B Dîner — ${rot.ordered[1].dinner.title}`, recipe: rot.ordered[1].dinner, slot: "diner" };
+  if (value === "rot:sn") return { label: `Collation — ${rot.snack.name}`, recipe: rot.snack, slot: "collation" };
   const parts = value.split(":");
   if (parts[0] === "all" && parts[1] === "batch") {
     const bi = Number(parts[2]);
-    const slot = parts[3] === "dinner" ? "dinner" : "lunch";
+    const slotKey = parts[3] === "dinner" ? "dinner" : "lunch";
     const batch = mainBatches[bi];
     if (!batch) return null;
-    return { label: `${slot === "lunch" ? "Déjeuner" : "Dîner"} — ${batch[slot].title}`, recipe: batch[slot] };
+    return {
+      label: `${slotKey === "lunch" ? "Déjeuner" : "Dîner"} — ${batch[slotKey].title}`,
+      recipe: batch[slotKey],
+      slot: slotKey === "lunch" ? "dejeuner" : "diner"
+    };
   }
   if (parts[0] === "all" && parts[1] === "bf") {
     const r = breakfastRotations[Number(parts[2])];
-    return r ? { label: `Petit-déj — ${r.name}`, recipe: r } : null;
+    return r ? { label: `Petit-déj — ${r.name}`, recipe: r, slot: "petit_dej" } : null;
   }
   if (parts[0] === "all" && parts[1] === "sn") {
     const r = snackRotations[Number(parts[2])];
-    return r ? { label: `Collation — ${r.name}`, recipe: r } : null;
+    return r ? { label: `Collation — ${r.name}`, recipe: r, slot: "collation" } : null;
   }
   return null;
 }
@@ -1498,7 +1513,8 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     p: Math.min(500, Math.max(0, Math.round(m.p * mult))),
     l: Math.min(500, Math.max(0, Math.round(m.l * mult))),
     g: Math.min(1500, Math.max(0, Math.round(m.g * mult))),
-    source: "plan"
+    source: "plan",
+    slot: normalizeMealSlot(resolved.slot)
   });
   persistState();
   renderMeals();
@@ -1540,41 +1556,217 @@ function renderCalorieReport() {
   });
 }
 
+function buildSlotOptionsHtml(selectedSlot = "") {
+  const norm = normalizeMealSlot(selectedSlot);
+  return `<option value=""${norm === "" ? " selected" : ""}>Non classé</option>` +
+    MEAL_SLOT_ORDER.map(id => `<option value="${id}"${norm === id ? " selected" : ""}>${escapeHtml(MEAL_SLOTS[id].label)}</option>`).join("");
+}
+
+function renderMealRowHtml(m) {
+  if (editingMealId === m.id) {
+    return `<tr class="inline-edit-row" data-edit-meal-row="${escapeHtml(m.id)}">
+      <td colspan="4">
+        <div class="inline-edit-grid">
+          <div class="inline-edit-field wide">
+            <label>Nom du repas</label>
+            <input type="text" data-meal-field="name" value="${escapeHtml(m.name)}" aria-label="Nom du repas" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Créneau</label>
+            <select data-meal-field="slot" aria-label="Créneau repas">${buildSlotOptionsHtml(m.slot)}</select>
+          </div>
+          <div class="inline-edit-field">
+            <label>Kcal</label>
+            <input type="number" min="0" max="10000" step="1" data-meal-field="kcal" value="${escapeHtml(Math.round(m.kcal))}" aria-label="Calories" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Prot. (g)</label>
+            <input type="number" min="0" max="500" step="0.1" data-meal-field="p" value="${escapeHtml(m.p || 0)}" aria-label="Protéines" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Lip. (g)</label>
+            <input type="number" min="0" max="500" step="0.1" data-meal-field="l" value="${escapeHtml(m.l || 0)}" aria-label="Lipides" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Gluc. (g)</label>
+            <input type="number" min="0" max="1500" step="0.1" data-meal-field="g" value="${escapeHtml(m.g || 0)}" aria-label="Glucides" />
+          </div>
+        </div>
+        <div class="inline-edit-actions">
+          <button class="secondary" type="button" data-cancel-meal="${escapeHtml(m.id)}">Annuler</button>
+          <button class="action" type="button" data-save-meal="${escapeHtml(m.id)}">Enregistrer</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+  const tagCls = m.source === "plan" ? "plan" : "extra";
+  const tagLbl = m.source === "plan" ? "Plan" : "Hors repas";
+  return `<tr>
+    <td>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></td>
+    <td class="nums">${formatInt(m.kcal)}</td>
+    <td class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
+    <td>
+      <div class="row-actions">
+        <button class="row-btn" type="button" data-edit-meal="${escapeHtml(m.id)}" aria-label="Modifier le repas" title="Modifier">✎</button>
+        <button class="row-btn" type="button" data-dup-meal="${escapeHtml(m.id)}" aria-label="Dupliquer le repas" title="Dupliquer">⧉</button>
+        <button class="del-btn" type="button" data-del-meal="${escapeHtml(m.id)}" aria-label="Supprimer le repas" title="Supprimer">✕</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
 function renderMeals() {
   ensureMealIds();
   const calc = computeTargets(profile, metaPhase);
   renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null);
   const selYmd = getSelectedLogDate();
   const dayMeals = getMealsForDate(selYmd);
+  if (editingMealId && !dayMeals.some(m => m.id === editingMealId)) {
+    editingMealId = null;
+  }
   if (!dayMeals.length) {
     document.getElementById("mealList").innerHTML =
       `<tr><td colspan="4" class="muted" style="text-align:center;padding:16px;">Aucun repas enregistré pour le ${escapeHtml(selYmd)}.</td></tr>`;
   } else {
-    document.getElementById("mealList").innerHTML = dayMeals.map(m => {
-      const tagCls = m.source === "plan" ? "plan" : "extra";
-      const tagLbl = m.source === "plan" ? "Plan" : "Hors repas";
-      return `<tr>
-        <td>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></td>
-        <td class="nums">${formatInt(m.kcal)}</td>
-        <td class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
-        <td><button class="del-btn" type="button" data-del-meal="${escapeHtml(m.id)}" aria-label="Supprimer le repas">✕</button></td>
-      </tr>`;
-    }).join("");
+    const groups = [...MEAL_SLOT_ORDER, ""];
+    const rowsHtml = [];
+    groups.forEach(slotKey => {
+      const slotMeals = dayMeals.filter(m => normalizeMealSlot(m.slot) === slotKey);
+      if (!slotMeals.length) return;
+      const slotLabel = slotKey ? MEAL_SLOTS[slotKey].label : "Non classé";
+      const subKcal = slotMeals.reduce((s, x) => s + (x.kcal || 0), 0);
+      const subP = slotMeals.reduce((s, x) => s + (x.p || 0), 0);
+      const subL = slotMeals.reduce((s, x) => s + (x.l || 0), 0);
+      const subG = slotMeals.reduce((s, x) => s + (x.g || 0), 0);
+      rowsHtml.push(`<tr class="meal-slot-header" data-slot-group="${escapeHtml(slotKey || "unassigned")}">
+        <td colspan="4">
+          <div class="meal-slot-header-inner">
+            <span>${escapeHtml(slotLabel)}</span>
+            <span class="nums">${formatInt(subKcal)} kcal · ${Math.round(subP)}P / ${Math.round(subL)}L / ${Math.round(subG)}G</span>
+          </div>
+        </td>
+      </tr>`);
+      slotMeals.forEach(m => rowsHtml.push(renderMealRowHtml(m)));
+    });
+    document.getElementById("mealList").innerHTML = rowsHtml.join("");
   }
   renderCalorieReport();
 }
 
-document.getElementById("logDate").addEventListener("change", renderMeals);
+function setLogDate(ymd) {
+  if (!isValidCalendarDate(ymd)) return;
+  const el = document.getElementById("logDate");
+  if (el) el.value = ymd;
+  editingMealId = null;
+  renderMeals();
+}
+
+document.getElementById("logDate").addEventListener("change", () => {
+  editingMealId = null;
+  renderMeals();
+});
+document.getElementById("logDatePrevBtn").addEventListener("click", () => {
+  setLogDate(addDaysYmd(getSelectedLogDate(), -1));
+});
+document.getElementById("logDateNextBtn").addEventListener("click", () => {
+  setLogDate(addDaysYmd(getSelectedLogDate(), 1));
+});
+document.getElementById("copyYesterdayBtn").addEventListener("click", () => {
+  const targetYmd = getSelectedLogDate();
+  const sourceYmd = addDaysYmd(targetYmd, -1);
+  const cloned = cloneMealsForDate(meals, sourceYmd, targetYmd);
+  if (!cloned.length) {
+    toast(`Aucun repas enregistré hier (${sourceYmd})`);
+    return;
+  }
+  meals.push(...cloned);
+  editingMealId = null;
+  persistState();
+  renderMeals();
+  toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier`);
+});
+
+function saveInlineMealEdit(id, rowEl) {
+  if (!rowEl) return;
+  const getVal = (field) => {
+    const inp = rowEl.querySelector(`[data-meal-field="${field}"]`);
+    return inp ? inp.value : "";
+  };
+  try {
+    const nextMeals = updateMealEntry(meals, id, {
+      name: getVal("name"),
+      slot: getVal("slot"),
+      kcal: getVal("kcal"),
+      p: getVal("p"),
+      l: getVal("l"),
+      g: getVal("g")
+    });
+    meals = nextMeals;
+    editingMealId = null;
+    persistState();
+    renderMeals();
+    toast("Repas mis à jour");
+  } catch (err) {
+    toast(err.message || "Valeurs invalides");
+  }
+}
 
 document.getElementById("mealList").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-del-meal]");
-  if (!btn) return;
-  const id = btn.dataset.delMeal;
+  const editBtn = e.target.closest("[data-edit-meal]");
+  if (editBtn) {
+    editingMealId = editBtn.dataset.editMeal;
+    renderMeals();
+    const firstInput = document.querySelector(`[data-edit-meal-row="${CSS.escape(editingMealId)}"] [data-meal-field="name"]`);
+    if (firstInput) firstInput.focus();
+    return;
+  }
+  const cancelBtn = e.target.closest("[data-cancel-meal]");
+  if (cancelBtn) {
+    editingMealId = null;
+    renderMeals();
+    return;
+  }
+  const saveBtn = e.target.closest("[data-save-meal]");
+  if (saveBtn) {
+    const id = saveBtn.dataset.saveMeal;
+    saveInlineMealEdit(id, saveBtn.closest("[data-edit-meal-row]"));
+    return;
+  }
+  const dupBtn = e.target.closest("[data-dup-meal]");
+  if (dupBtn) {
+    const id = dupBtn.dataset.dupMeal;
+    const orig = meals.find(m => m.id === id);
+    if (!orig) return;
+    const existingIds = new Set(meals.map(m => m.id));
+    const copy = cloneMealEntry(orig, getSelectedLogDate(), existingIds, meals.length);
+    meals.push(copy);
+    persistState();
+    renderMeals();
+    toast("Repas dupliqué");
+    return;
+  }
+  const delBtn = e.target.closest("[data-del-meal]");
+  if (!delBtn) return;
+  const id = delBtn.dataset.delMeal;
   const before = meals.length;
   meals = meals.filter(m => m.id !== id);
   if (meals.length === before) return;
+  if (editingMealId === id) editingMealId = null;
   persistState();
   renderMeals();
+});
+
+document.getElementById("mealList").addEventListener("keydown", (e) => {
+  const row = e.target.closest("[data-edit-meal-row]");
+  if (!row) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    editingMealId = null;
+    renderMeals();
+  } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+    e.preventDefault();
+    saveInlineMealEdit(row.dataset.editMealRow, row);
+  }
 });
 
 document.getElementById("addMealBtn").addEventListener("click", () => {
@@ -1610,6 +1802,8 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     return;
   }
   const dateStr = getSelectedLogDate();
+  const slotEl = document.getElementById("mealSlot");
+  const slot = normalizeMealSlot(slotEl ? slotEl.value : "");
   meals.push({
     id: `ml_${dateStr}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date: dateStr,
@@ -1618,11 +1812,13 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     p,
     l,
     g,
-    source: "extra"
+    source: "extra",
+    slot
   });
   ["mealName", "mealKcal", "mealP", "mealL", "mealG"].forEach(id => {
     document.getElementById(id).value = "";
   });
+  if (slotEl) slotEl.value = "";
   persistState();
   renderMeals();
   toast("Aliment hors repas ajouté");
@@ -1706,6 +1902,7 @@ function renderFoodSearchResults() {
       <div class="off-item-controls">
         <input class="off-qty-input" type="number" min="0.1" max="5000" step="any" value="${defaultQty}" aria-label="Quantité" data-food-qty="${idx}" />
         <select class="off-unit-select" aria-label="Unité" data-food-unit="${idx}" data-prev-unit="${escapeHtml(defaultUnit.id)}">${optsHtml}</select>
+        <select class="off-slot-select" aria-label="Créneau repas" data-food-slot="${idx}">${buildSlotOptionsHtml("")}</select>
         <button class="action" type="button" data-add-food-idx="${idx}">+ Ajouter (hors repas)</button>
       </div>
     </div>`;
@@ -1858,6 +2055,8 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     ? `${formatQtyNumber(rawQty)} ${unitObj.id}`
     : `${formatQtyNumber(rawQty)} ${unitObj.id === "pack" ? (rawQty > 1.01 ? "emballages" : "emballage") : (rawQty > 1.01 ? "portions" : "portion")}${m.equivMetric ? " · " + m.equivMetric : ""}`;
   const dateStr = getSelectedLogDate();
+  const slotSelect = document.querySelector(`[data-food-slot="${idx}"]`);
+  const slot = normalizeMealSlot(slotSelect ? slotSelect.value : "");
   meals.push({
     id: `ml_${dateStr}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date: dateStr,
@@ -1866,7 +2065,8 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     p: Math.min(500, Math.max(0, Math.round(m.prot))),
     l: Math.min(500, Math.max(0, Math.round(m.fat))),
     g: Math.min(1500, Math.max(0, Math.round(m.carb))),
-    source: "extra"
+    source: "extra",
+    slot
   });
   savedFoods = upsertSavedFood(savedFoods, item);
   persistState();
@@ -1972,27 +2172,73 @@ function renderMeasureSummary() {
   `;
 }
 
+function renderMeasureRowHtml(m) {
+  if (editingMeasureId === m.id) {
+    return `<tr class="inline-edit-row" data-edit-measure-row="${escapeHtml(m.id)}">
+      <td colspan="7">
+        <div class="inline-edit-grid">
+          <div class="inline-edit-field">
+            <label>Date</label>
+            <input type="date" data-measure-field="date" value="${escapeHtml(m.date)}" aria-label="Date de la pesée" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Poids (kg)</label>
+            <input type="number" step="0.1" min="30" max="300" data-measure-field="weight" value="${escapeHtml(m.weight)}" aria-label="Poids en kg" />
+          </div>
+          <div class="inline-edit-field">
+            <label>MG (%)</label>
+            <input type="number" step="0.1" min="0" max="70" data-measure-field="fat" value="${m.fat ? escapeHtml(m.fat) : ""}" placeholder="0" aria-label="Masse grasse en pourcentage" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Muscle (%)</label>
+            <input type="number" step="0.1" min="0" max="95" data-measure-field="muscle" value="${m.muscle ? escapeHtml(m.muscle) : ""}" placeholder="0" aria-label="Masse musculaire en pourcentage" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Maigre (kg)</label>
+            <input type="number" step="0.1" min="0" max="200" data-measure-field="lean" value="${m.lean ? escapeHtml(m.lean) : ""}" placeholder="Auto" aria-label="Masse maigre en kg" />
+          </div>
+          <div class="inline-edit-field">
+            <label>Eau (%)</label>
+            <input type="number" step="0.1" min="0" max="85" data-measure-field="water" value="${m.water ? escapeHtml(m.water) : ""}" placeholder="0" aria-label="Eau en pourcentage" />
+          </div>
+        </div>
+        <div class="inline-edit-actions">
+          <button class="secondary" type="button" data-cancel-measure="${escapeHtml(m.id)}">Annuler</button>
+          <button class="action" type="button" data-save-measure="${escapeHtml(m.id)}">Enregistrer</button>
+        </div>
+      </td>
+    </tr>`;
+  }
+  const leanVal = getMeasureLeanKg(m);
+  const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
+  return `<tr>
+    <td class="nums">${escapeHtml(m.date)}</td>
+    <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
+    <td class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
+    <td class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
+    <td class="nums">${lean}</td>
+    <td class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
+    <td>
+      <div class="row-actions">
+        <button class="row-btn" type="button" data-edit-measure="${escapeHtml(m.id)}" aria-label="Modifier la mesure" title="Modifier">✎</button>
+        <button class="del-btn" type="button" data-del-measure="${escapeHtml(m.id)}" aria-label="Supprimer la mesure" title="Supprimer">✕</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
 function renderMeasuresTable() {
   ensureMeasureIds();
   renderMeasureSummary();
   const sorted = [...measures].sort((a, b) => b.date.localeCompare(a.date));
+  if (editingMeasureId && !sorted.some(m => m.id === editingMeasureId)) {
+    editingMeasureId = null;
+  }
   if (!sorted.length) {
     document.getElementById("measureTable").innerHTML =
       `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
   } else {
-    document.getElementById("measureTable").innerHTML = sorted.map(m => {
-      const leanVal = getMeasureLeanKg(m);
-      const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
-      return `<tr>
-        <td class="nums">${escapeHtml(m.date)}</td>
-        <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
-        <td class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
-        <td class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
-        <td class="nums">${lean}</td>
-        <td class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
-        <td><button class="del-btn" type="button" data-del-measure="${escapeHtml(m.id)}" aria-label="Supprimer la mesure">✕</button></td>
-      </tr>`;
-    }).join("");
+    document.getElementById("measureTable").innerHTML = sorted.map(renderMeasureRowHtml).join("");
   }
 }
 
@@ -2032,18 +2278,79 @@ document.querySelectorAll("#chartMetricPills .pill").forEach(p => {
   });
 });
 
+function saveInlineMeasureEdit(id, rowEl) {
+  if (!rowEl) return;
+  const getVal = (field) => {
+    const inp = rowEl.querySelector(`[data-measure-field="${field}"]`);
+    return inp ? inp.value : "";
+  };
+  try {
+    const nextMeasures = updateMeasureEntry(measures, id, {
+      date: getVal("date"),
+      weight: getVal("weight"),
+      fat: getVal("fat"),
+      muscle: getVal("muscle"),
+      lean: getVal("lean"),
+      water: getVal("water")
+    });
+    measures = nextMeasures;
+    editingMeasureId = null;
+    persistState();
+    renderMeasuresTable();
+    renderChart();
+    renderBrandAndDashboard();
+    toast("Mesure mise à jour");
+  } catch (err) {
+    toast(err.message || "Valeurs invalides");
+  }
+}
+
 document.getElementById("measureTable").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-del-measure]");
-  if (!btn) return;
-  const id = btn.dataset.delMeasure;
+  const editBtn = e.target.closest("[data-edit-measure]");
+  if (editBtn) {
+    editingMeasureId = editBtn.dataset.editMeasure;
+    renderMeasuresTable();
+    const firstInput = document.querySelector(`[data-edit-measure-row="${CSS.escape(editingMeasureId)}"] [data-measure-field="weight"]`);
+    if (firstInput) firstInput.focus();
+    return;
+  }
+  const cancelBtn = e.target.closest("[data-cancel-measure]");
+  if (cancelBtn) {
+    editingMeasureId = null;
+    renderMeasuresTable();
+    return;
+  }
+  const saveBtn = e.target.closest("[data-save-measure]");
+  if (saveBtn) {
+    const id = saveBtn.dataset.saveMeasure;
+    saveInlineMeasureEdit(id, saveBtn.closest("[data-edit-measure-row]"));
+    return;
+  }
+  const delBtn = e.target.closest("[data-del-measure]");
+  if (!delBtn) return;
+  const id = delBtn.dataset.delMeasure;
   const before = measures.length;
   measures = measures.filter(m => m.id !== id);
   if (measures.length === before) return;
+  if (editingMeasureId === id) editingMeasureId = null;
   persistState();
   renderMeasuresTable();
   renderChart();
   renderBrandAndDashboard();
   toast("Mesure supprimée");
+});
+
+document.getElementById("measureTable").addEventListener("keydown", (e) => {
+  const row = e.target.closest("[data-edit-measure-row]");
+  if (!row) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    editingMeasureId = null;
+    renderMeasuresTable();
+  } else if (e.key === "Enter" && e.target.tagName !== "BUTTON") {
+    e.preventDefault();
+    saveInlineMeasureEdit(row.dataset.editMeasureRow, row);
+  }
 });
 
 document.getElementById("mDate").value = getTodayYmd();
