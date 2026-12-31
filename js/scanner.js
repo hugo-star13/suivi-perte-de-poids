@@ -31,8 +31,23 @@ export function createBarcodeScannerController({
       } catch (_) {}
     }
     if (!scannerDetectorPromise) {
-      scannerDetectorPromise = import("https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/ponyfill.min.js")
-        .then(mod => new mod.BarcodeDetector({ formats: wanted }))
+      scannerDetectorPromise = import("./vendor/barcode-detector/pure.js")
+        .then(async (mod) => {
+          if (typeof mod.setZXingModuleOverrides === "function") {
+            const localWasmUrl = new URL("./vendor/barcode-detector/zxing_reader.wasm", import.meta.url).href;
+            mod.setZXingModuleOverrides({
+              locateFile: (path, prefix) => (path.endsWith(".wasm") ? localWasmUrl : prefix + path)
+            });
+          }
+          const detector = new mod.BarcodeDetector({ formats: wanted });
+          if (typeof detector.addEventListener === "function") {
+            await new Promise((resolve, reject) => {
+              detector.addEventListener("load", () => resolve(), { once: true });
+              detector.addEventListener("error", (ev) => reject(ev?.detail || new Error("WASM init failed")), { once: true });
+            });
+          }
+          return detector;
+        })
         .catch(err => {
           scannerDetectorPromise = null;
           throw err;
