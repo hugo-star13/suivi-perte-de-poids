@@ -255,7 +255,7 @@
           <div class="grid-2">
             <div>
               <h3>Répartition de base (Jour moyen)</h3>
-              <div class="table-wrap">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de répartition des macronutriments (jour moyen)">
                 <table>
                   <thead><tr><th>Macronutriment</th><th>Grammes / j</th><th>Équiv. kcal</th><th>Part</th></tr></thead>
                   <tbody id="macroSplitBody"></tbody>
@@ -264,7 +264,7 @@
             </div>
             <div>
               <h3>Adaptation cyclique (Training vs Off)</h3>
-              <div class="table-wrap">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau d'adaptation cyclique Training et Off">
                 <table>
                   <thead><tr><th>Journée</th><th>Déficit</th><th>Cible</th><th>P</th><th>L</th><th>G</th></tr></thead>
                   <tbody id="cyclicSplitBody"></tbody>
@@ -289,7 +289,7 @@
             <p id="metaPhaseSuggestionTxt"></p>
             <button class="action" id="metaApplyPhaseBtn" type="button">Appliquer</button>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de la stratégie de progression métabolique">
             <table>
               <thead><tr><th>Phase</th><th>Apports</th><th>Déclencheur</th><th>Priorité</th></tr></thead>
               <tbody id="metaPlanBody"></tbody>
@@ -376,7 +376,7 @@
             <div class="muted nums" id="kcalSummary">0 / — kcal · 0 g P</div>
             <div class="bar"><span id="kcalBar" style="width:0%"></span></div>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:12px;" tabindex="0" role="region" aria-label="Tableau des repas enregistrés du jour">
             <table>
               <thead><tr><th>Repas</th><th>Kcal</th><th>P / L / G</th><th></th></tr></thead>
               <tbody id="mealList"></tbody>
@@ -511,7 +511,7 @@
         </div>
         <div class="card">
           <h3>Historique des pesées</h3>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de l'historique des pesées">
             <table>
               <thead><tr><th>Date</th><th>Poids</th><th>MG %</th><th>Muscle %</th><th>Maigre (kg)</th><th>Eau %</th><th></th></tr></thead>
               <tbody id="measureTable"></tbody>
