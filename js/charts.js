@@ -124,11 +124,12 @@ function buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate) {
   return filtered;
 }
 
-export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, profile, selectedMetrics, range = "all" }) {
+export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
-  const allSeries = [...measures]
-    .filter(m => m && isValidCalendarDate(m.date))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const filtered = measures.filter(m => m && isValidCalendarDate(m.date));
+  const allSeries = measuresSorted
+    ? filtered
+    : filtered.sort((a, b) => a.date.localeCompare(b.date));
 
   // Compute EWMA trend over full chronological history BEFORE slicing to the active range
   const fullTrendSeries = computeWeightTrendSeries(allSeries);
@@ -148,7 +149,6 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, profil
     ? fullTrendSeries.filter(p => p.date >= windowStart)
     : fullTrendSeries;
   const series = windowedSeries.filter(m => activeKeys.some(k => getChartMetricValue(m, k) > 0));
-
   const profileLeanKg = selectedMetrics.has("lean") ? getProfileLeanKg(profile) : null;
   const profileMusclePct = selectedMetrics.has("muscle") ? getProfileMusclePct(profile) : null;
 

@@ -613,20 +613,14 @@ export async function syncStateToIdb(snapshot, expectedGeneration = null) {
 
 function isLocalStateEmpty() {
   if (hasQuarantinedKeys()) return false;
-  const curProfile = loadInitialProfile();
-  const curMeals = loadInitialMeals();
-  const curMeasures = loadInitialMeasures();
-  const curSaved = loadInitialSavedFoods();
-  return (
-    !hasQuarantinedKeys() &&
-    !curProfile.configured &&
-    curMeals.length === 0 &&
-    curMeasures.length === 0 &&
-    curSaved.length === 0 &&
-    !loadDemoModeFlag() &&
-    safeStorageGet(STORAGE_KEYS.dayType) === null &&
-    safeStorageGet(STORAGE_KEYS.metaPhase) === null
-  );
+  if (safeStorageGet(STORAGE_KEYS.dayType) !== null) return false;
+  if (safeStorageGet(STORAGE_KEYS.metaPhase) !== null) return false;
+  if (loadDemoModeFlag()) return false;
+  if (loadInitialProfile().configured) return false;
+  if (loadInitialMeals().length > 0) return false;
+  if (loadInitialMeasures().length > 0) return false;
+  if (loadInitialSavedFoods().length > 0) return false;
+  return true;
 }
 
 async function readValidatedIdbSnapshot() {
@@ -637,7 +631,6 @@ async function readValidatedIdbSnapshot() {
     req.onsuccess = () => resolve(req.result || null);
     req.onerror = () => reject(req.error);
   });
-  db.close();
   if (!snap || typeof snap !== "object") return null;
   const hasData = Boolean(
     (snap.profile && snap.profile.configured) ||
