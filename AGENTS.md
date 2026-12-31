@@ -16,7 +16,7 @@ python tests/verify.py
 Requires Node.js 22+:
 
 ```bash
-node --test tests/logic.test.mjs
+node --test tests/logic.test.mjs tests/sw.test.mjs
 ```
 
 (Also available via `npm test`.)
