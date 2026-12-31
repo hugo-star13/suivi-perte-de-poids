@@ -1,4 +1,4 @@
-const CACHE_NAME = "suivi-poids-v4";
+const CACHE_NAME = "suivi-poids-v5";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -18,7 +18,9 @@ const PRECACHE_ASSETS = [
   "./js/scanner.js",
   "./js/sync.js",
   "./js/demo.js",
-  "./js/app.js"
+  "./js/app.js",
+  "./lib/barcode-detector/pure.js",
+  "./lib/barcode-detector/zxing_reader.wasm"
 ];
 
 self.addEventListener("install", (event) => {

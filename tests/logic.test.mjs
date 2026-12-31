@@ -456,3 +456,92 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     globalThis.fetch = origFetch;
   }
 });
+
+test("barcode scanner fallback uses local ponyfill with zero remote imports or fetches", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const scannerUrl = new URL("../js/scanner.js", import.meta.url).href;
+
+  const hookSource = `
+    export async function resolve(specifier, context, nextResolve) {
+      if (/^https?:\\/\\//i.test(specifier)) {
+        return {
+          shortCircuit: true,
+          url: "data:text/javascript,globalThis.__INERT_CDN_MARKER__=" + JSON.stringify(specifier) + ";export class BarcodeDetector{async detect(){return [];}}"
+        };
+      }
+      return nextResolve(specifier, context);
+    }
+  `;
+  const hookDataUrl = `data:text/javascript;base64,${Buffer.from(hookSource).toString("base64")}`;
+
+  const runnerScript = `
+    import { register } from "node:module";
+    import assert from "node:assert/strict";
+
+    register(${JSON.stringify(hookDataUrl)});
+
+    const remoteFetches = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : String(input?.url || input);
+      if (/^https?:\\/\\//i.test(url)) {
+        remoteFetches.push(url);
+        throw new Error("Blocked remote fetch: " + url);
+      }
+      return origFetch(input, init);
+    };
+
+    class FakeHTMLElement {}
+    globalThis.HTMLElement = FakeHTMLElement;
+    globalThis.window = { isSecureContext: true };
+    globalThis.document = { activeElement: null, contains: () => false };
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop() {} }]
+          })
+        }
+      },
+      configurable: true
+    });
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const { createBarcodeScannerController } = await import(${JSON.stringify(scannerUrl)});
+    const classSet = new Set(["hidden"]);
+    const modalEl = {
+      classList: {
+        add: (c) => classSet.add(c),
+        remove: (c) => classSet.delete(c),
+        contains: (c) => classSet.has(c)
+      },
+      contains: () => false
+    };
+    const videoEl = { srcObject: null, readyState: 0, play: async () => {}, pause() {} };
+    const statusEl = { textContent: "" };
+    const closeBtnEl = { focus() {} };
+    const triggerBtnEl = { focus() {} };
+
+    const controller = createBarcodeScannerController({
+      modalEl,
+      videoEl,
+      statusEl,
+      closeBtnEl,
+      triggerBtnEl
+    });
+
+    await controller.open();
+    controller.stop(false);
+
+    assert.equal(globalThis.__INERT_CDN_MARKER__, undefined, "Unexpected remote dynamic import: " + globalThis.__INERT_CDN_MARKER__);
+    assert.deepEqual(remoteFetches, [], "Unexpected remote fetch: " + remoteFetches.join(", "));
+    assert.equal(statusEl.textContent, "Placez le code-barres dans le cadre.");
+  `;
+
+  execFileSync(process.execPath, ["--input-type=module", "-e", runnerScript], {
+    stdio: "pipe",
+    timeout: 15000
+  });
+});
+

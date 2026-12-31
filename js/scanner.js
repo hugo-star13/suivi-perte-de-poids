@@ -31,8 +31,16 @@ export function createBarcodeScannerController({
       } catch (_) {}
     }
     if (!scannerDetectorPromise) {
-      scannerDetectorPromise = import("https://cdn.jsdelivr.net/npm/barcode-detector@2/dist/es/ponyfill.min.js")
-        .then(mod => new mod.BarcodeDetector({ formats: wanted }))
+      scannerDetectorPromise = import("../lib/barcode-detector/pure.js")
+        .then(mod => {
+          if (typeof mod.setZXingModuleOverrides === "function") {
+            const wasmUrl = new URL("../lib/barcode-detector/zxing_reader.wasm", import.meta.url).href;
+            mod.setZXingModuleOverrides({
+              locateFile: (path, prefix) => (path.endsWith(".wasm") ? wasmUrl : prefix + path)
+            });
+          }
+          return new mod.BarcodeDetector({ formats: wanted });
+        })
         .catch(err => {
           scannerDetectorPromise = null;
           throw err;
