@@ -10,7 +10,7 @@ Instructions for developers and coding agents working in `suivi-perte-de-poids`.
 
 ## Local Verification Commands (CI Parity)
 
-The commands below match `.github/workflows/ci.yml`. Run them locally before opening or updating a pull request.
+Run the four CI check suites locally before opening or updating a pull request. Each suite mirrors an independent job in `.github/workflows/ci.yml`.
 
 ### 1. Install dev dependencies (reproducible)
 
@@ -20,7 +20,9 @@ npm ci
 
 This also installs the Husky pre-commit hook via the `prepare` script, which runs `lint-staged` (`npx biome check --error-on-warnings --no-errors-on-unmatched`) on staged JS, MJS, CSS, JSON, and webmanifest files.
 
-### 2. Lint and format checks (CI `lint` job)
+### 2. Lint and format checks (`lint`)
+
+Requires Node.js 22+:
 
 ```bash
 npm run lint
@@ -33,22 +35,28 @@ To auto-format tracked files locally:
 npm run format
 ```
 
-### 3. Static, privacy, recipe & service worker checks (CI `verify` job)
+### 3. Static, Privacy, and Recipe Checks (`static`)
 
-Requires Python 3.12+ and `pillow`:
+Requires Python 3.12+ and Pillow:
 
 ```bash
 pip install --quiet pillow
 python tests/verify.py
 ```
 
-### 4. ES module unit tests (CI `verify` job)
+### 4. ES Module Unit Tests (`unit`)
+
+Requires Node.js 22+:
 
 ```bash
-node --test tests/logic.test.mjs
+node --test tests/logic.test.mjs tests/sw.test.mjs
 ```
 
-### 5. Playwright E2E tests — Desktop & 360px Mobile (CI `verify` job)
+(Also available via `npm test`.)
+
+### 5. Playwright E2E Tests (`e2e`)
+
+Requires Node.js 22+ and Playwright Chromium (desktop `1280x800` and mobile `360x800` flows):
 
 ```bash
 npm install --no-save --silent playwright@1.50.1
