@@ -1,3 +1,4 @@
+const CACHE_PREFIX = "suivi-poids-";
 const CACHE_NAME = "suivi-poids-v5";
 const PRECACHE_ASSETS = [
   "./",
@@ -16,11 +17,11 @@ const PRECACHE_ASSETS = [
   "./js/storage.js",
   "./js/charts.js",
   "./js/scanner.js",
+  "./js/vendor/barcode-detector/pure.js",
+  "./js/vendor/barcode-detector/zxing_reader.wasm",
   "./js/sync.js",
   "./js/demo.js",
-  "./js/app.js",
-  "./lib/barcode-detector/pure.js",
-  "./lib/barcode-detector/zxing_reader.wasm"
+  "./js/app.js"
 ];
 
 self.addEventListener("install", (event) => {
@@ -34,7 +35,11 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys
+          .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
+          .map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
@@ -44,6 +49,8 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  const basePath = new URL("./", self.location.href).pathname;
+  if (!url.pathname.startsWith(basePath)) return;
 
   if (req.mode === "navigate") {
     event.respondWith((async () => {
@@ -59,20 +66,22 @@ self.addEventListener("fetch", (event) => {
         return res;
       } catch (_) {
         clearTimeout(timer);
-        const cached = await caches.match(req, { ignoreSearch: true });
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(req, { ignoreSearch: true });
         if (cached) return cached;
-        return (await caches.match("./index.html")) || Response.error();
+        return (await cache.match("./index.html")) || Response.error();
       }
     })());
     return;
   }
 
   event.respondWith((async () => {
-    const cached = await caches.match(req, { ignoreSearch: true });
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(req, { ignoreSearch: true });
     const fetchPromise = fetch(req).then((res) => {
       if (res && res.ok && res.type === "basic") {
         const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+        cache.put(req, clone).catch(() => {});
       }
       return res;
     }).catch(() => null);

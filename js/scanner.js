@@ -31,15 +31,22 @@ export function createBarcodeScannerController({
       } catch (_) {}
     }
     if (!scannerDetectorPromise) {
-      scannerDetectorPromise = import("../lib/barcode-detector/pure.js")
-        .then(mod => {
+      scannerDetectorPromise = import("./vendor/barcode-detector/pure.js")
+        .then(async (mod) => {
           if (typeof mod.setZXingModuleOverrides === "function") {
-            const wasmUrl = new URL("../lib/barcode-detector/zxing_reader.wasm", import.meta.url).href;
+            const localWasmUrl = new URL("./vendor/barcode-detector/zxing_reader.wasm", import.meta.url).href;
             mod.setZXingModuleOverrides({
-              locateFile: (path, prefix) => (path.endsWith(".wasm") ? wasmUrl : prefix + path)
+              locateFile: (path, prefix) => (path.endsWith(".wasm") ? localWasmUrl : prefix + path)
             });
           }
-          return new mod.BarcodeDetector({ formats: wanted });
+          const detector = new mod.BarcodeDetector({ formats: wanted });
+          if (typeof detector.addEventListener === "function") {
+            await new Promise((resolve, reject) => {
+              detector.addEventListener("load", () => resolve(), { once: true });
+              detector.addEventListener("error", (ev) => reject(ev?.detail || new Error("WASM init failed")), { once: true });
+            });
+          }
+          return detector;
         })
         .catch(err => {
           scannerDetectorPromise = null;

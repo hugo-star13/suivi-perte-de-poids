@@ -81,11 +81,13 @@ export function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-export function parseOptionalBound(val, min, max, label) {
+export function parseOptionalBound(val, min, max, label, fieldId = null) {
   if (val === null || val === undefined || String(val).trim() === "") return null;
   const num = Number(val);
   if (!Number.isFinite(num) || num < min || num > max) {
-    throw new Error(`${label} hors bornes (${min}–${max}).`);
+    const err = new Error(`${label} hors bornes (${min}–${max}).`);
+    if (fieldId) err.fieldId = fieldId;
+    throw err;
   }
   return num;
 }
