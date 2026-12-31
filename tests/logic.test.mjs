@@ -503,6 +503,43 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
   }
 });
 
+test("validateProfile attaches fieldId to thrown Error instances", () => {
+  const validBase = {
+    sex: "male",
+    age: 30,
+    heightCm: 180,
+    weightKg: 82,
+    targetWeightKg: 76,
+    activity: 1.55,
+    trainDays: 3,
+    deficitTrain: 350,
+    deficitOff: 600,
+    protPerKg: 2.0,
+    fatPerKg: 0.8
+  };
+
+  assert.throws(
+    () => validateProfile({ ...validBase, age: null }, true),
+    (err) => err instanceof Error && err.fieldId === "pAge" && /Âge requis/.test(err.message)
+  );
+  assert.throws(
+    () => validateProfile({ ...validBase, heightCm: 99 }, true),
+    (err) => err instanceof Error && err.fieldId === "pHeight"
+  );
+  assert.throws(
+    () => validateProfile({ ...validBase, leanMassKg: 90 }, true),
+    (err) => err instanceof Error && err.fieldId === "pLeanMass"
+  );
+  assert.throws(
+    () => validateProfile({ ...validBase, protPerKg: 5 }, true),
+    (err) => err instanceof Error && err.fieldId === "pProtPerKg"
+  );
+  assert.throws(
+    () => validateProfile({ ...validBase, startDate: "2026-02-31" }, true),
+    (err) => err instanceof Error && err.fieldId === "pStartDate"
+  );
+});
+
 test("vendored barcode-detector ponyfill exports BarcodeDetector and setZXingModuleOverrides", async () => {
   const mod = await import("../js/vendor/barcode-detector/pure.js");
   assert.equal(typeof mod.BarcodeDetector, "function");

@@ -847,7 +847,7 @@ function clearProfileFormError() {
   lastProfileErrorText = "";
 }
 
-function showProfileFormError(err, forceAnnounce = false) {
+function showProfileFormError(err, forceAnnounce = false, focusField = false) {
   const errEl = document.getElementById("profileFormError");
   const message = err && err.message ? String(err.message) : "Profil invalide.";
   const fieldId = err && err.fieldId ? err.fieldId : null;
@@ -872,6 +872,13 @@ function showProfileFormError(err, forceAnnounce = false) {
       errEl.textContent = message;
       errEl.classList.remove("hidden");
       lastProfileErrorText = message;
+    }
+  }
+
+  if (focusField && fieldId) {
+    const fieldEl = document.getElementById(fieldId);
+    if (fieldEl && typeof fieldEl.focus === "function") {
+      fieldEl.focus();
     }
   }
 }
@@ -1010,16 +1017,15 @@ function updateLiveCalculatorPreview(isUserInput = false) {
     clearProfileFormError();
     renderCalculatorPreview(candidate);
   } catch (err) {
-    showProfileFormError(err, false);
+    showProfileFormError(err, false, false);
   }
 }
 
-PROFILE_FIELD_IDS
-  .forEach(id => {
-    const el = document.getElementById(id);
-    el.addEventListener("input", () => updateLiveCalculatorPreview(true));
-    el.addEventListener("change", () => updateLiveCalculatorPreview(true));
-  });
+PROFILE_FIELD_IDS.forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => updateLiveCalculatorPreview(true));
+  el.addEventListener("change", () => updateLiveCalculatorPreview(true));
+});
 
 document.getElementById("useLastWeightBtn").addEventListener("click", () => {
   const series = getMeasuresChronological();
@@ -1079,7 +1085,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     renderActiveTab(true);
     if (saved.ok) toast("Profil enregistré et appliqué");
   } catch (err) {
-    showProfileFormError(err, true);
+    showProfileFormError(err, true, true);
     toast(err.message);
   }
 });
@@ -1816,6 +1822,7 @@ function renderCalorieReport() {
     statsEl: document.getElementById("calPeriodStats"),
     legendEl: document.getElementById("calorieChartLegend"),
     svgEl: document.getElementById("calorieChart"),
+    readoutEl: document.getElementById("calorieChartReadout"),
     tableBodyEl: document.getElementById("calorieChartTableBody"),
     meals,
     profile,
@@ -2135,11 +2142,11 @@ function renderSavedFoods() {
   wrap.innerHTML = `<div class="saved-food-chips">${savedFoods.map(item => {
     const key = foodIdentityKey(item);
     const baseRefUnit = item.units && item.units[0] ? item.units[0].metricUnit : "g";
+    const kcalPer100 = `${Math.round(item.kcal100)} kcal/100 ${baseRefUnit}`;
     const starHtml = item.favorite ? `<span aria-hidden="true">★ </span>` : "";
-    const favSrHtml = item.favorite ? `<span class="sr-only"> (favori)</span>` : "";
-    const titleTxt = `Charger ${item.name}${item.favorite ? " (favori)" : ""}`;
+    const ariaLbl = `${item.name} ${kcalPer100}${item.favorite ? " (favori)" : ""} — Charger`;
     return `<span class="saved-food-chip">
-      <button class="chip-load" type="button" data-load-saved="${escapeHtml(key)}" title="${escapeHtml(titleTxt)}">${starHtml}${escapeHtml(item.name)} <span class="muted nums">${Math.round(item.kcal100)} kcal/100 ${escapeHtml(baseRefUnit)}</span>${favSrHtml}</button>
+      <button class="chip-load" type="button" data-load-saved="${escapeHtml(key)}" aria-label="${escapeHtml(ariaLbl)}" title="${escapeHtml(ariaLbl)}">${starHtml}${escapeHtml(item.name)} <span class="muted nums">${escapeHtml(kcalPer100)}</span></button>
       <button class="chip-del" type="button" data-del-saved="${escapeHtml(key)}" aria-label="Retirer ${escapeHtml(item.name)}">✕</button>
     </span>`;
   }).join("")}</div>`;
@@ -2551,6 +2558,7 @@ function renderChart() {
   renderWeightChart({
     svgEl: document.getElementById("weightChart"),
     legendEl: document.getElementById("chartLegend"),
+    readoutEl: document.getElementById("weightChartReadout"),
     summaryEl: document.getElementById("weightChartSummary"),
     measures: getMeasuresChronological(),
     measuresSorted: true,

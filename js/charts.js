@@ -69,16 +69,218 @@ function renderChartLegend(legendEl, activeKeys, visibleSeries, visibleTrendSeri
   legendEl.innerHTML = items.join("");
 }
 
-function renderEmptySvg(svgEl, lines, labelPrefix = "") {
+const chartControllers = new WeakMap();
+const READOUT_THROTTLE_MS = 80;
+
+function clearChartControllerState(svgEl, readoutEl, emptyMsg) {
+  const state = chartControllers.get(svgEl);
+  if (state) {
+    if (state.announceTimer) {
+      clearTimeout(state.announceTimer);
+      state.announceTimer = null;
+    }
+    state.seriesList = [];
+    state.activeSeriesIdx = 0;
+    state.activePointIdx = 0;
+    state.lastHoverEl = null;
+    state.readoutEl = readoutEl || state.readoutEl || null;
+  }
+  if (readoutEl) {
+    readoutEl.setAttribute("aria-live", "off");
+    readoutEl.textContent = emptyMsg || "";
+  }
+}
+
+function setChartReadout(state, text, immediate = false) {
+  if (!state || !state.readoutEl) return;
+  const nextText = text || "";
+  const now = Date.now();
+  if (state.announceTimer) {
+    clearTimeout(state.announceTimer);
+    state.announceTimer = null;
+  }
+  if (immediate || now - state.lastAnnounceAt >= READOUT_THROTTLE_MS) {
+    state.readoutEl.setAttribute("aria-live", "polite");
+    state.readoutEl.textContent = nextText;
+    state.lastAnnounceAt = now;
+    return;
+  }
+  const delay = Math.max(16, READOUT_THROTTLE_MS - (now - state.lastAnnounceAt));
+  state.announceTimer = setTimeout(() => {
+    state.announceTimer = null;
+    if (state.readoutEl) {
+      state.readoutEl.setAttribute("aria-live", "polite");
+      state.readoutEl.textContent = nextText;
+      state.lastAnnounceAt = Date.now();
+    }
+  }, delay);
+}
+
+function applyRovingTabindex(state, seriesIdx, pointIdx) {
+  if (!state.seriesList.length) return null;
+  const sIdx = Math.max(0, Math.min(state.seriesList.length - 1, seriesIdx));
+  const series = state.seriesList[sIdx] || [];
+  if (!series.length) return null;
+  const pIdx = Math.max(0, Math.min(series.length - 1, pointIdx));
+
+  state.seriesList.forEach((pts, si) => {
+    pts.forEach((el, pi) => {
+      const isActive = si === sIdx && pi === pIdx;
+      el.setAttribute("tabindex", isActive ? "0" : "-1");
+      el.classList.toggle("is-active", isActive);
+    });
+  });
+  state.activeSeriesIdx = sIdx;
+  state.activePointIdx = pIdx;
+  return series[pIdx];
+}
+
+function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, defaultPointIdx = 0 } = {}) {
+  if (!svgEl || typeof svgEl.querySelectorAll !== "function") {
+    if (readoutEl) readoutEl.textContent = "";
+    return;
+  }
+  const pointEls = Array.from(svgEl.querySelectorAll(".chart-point"));
+  const grouped = new Map();
+  pointEls.forEach(el => {
+    const sIdx = Number(el.dataset.chartSeries || 0);
+    if (!grouped.has(sIdx)) grouped.set(sIdx, []);
+    grouped.get(sIdx).push(el);
+  });
+  const seriesList = Array.from(grouped.keys())
+    .sort((a, b) => a - b)
+    .map(k => grouped.get(k))
+    .filter(arr => arr.length > 0);
+
+  let state = chartControllers.get(svgEl);
+  if (!state) {
+    state = {
+      seriesList: [],
+      activeSeriesIdx: 0,
+      activePointIdx: 0,
+      readoutEl: null,
+      lastAnnounceAt: 0,
+      announceTimer: null,
+      lastHoverEl: null
+    };
+    chartControllers.set(svgEl, state);
+
+    svgEl.addEventListener("keydown", (e) => {
+      const curEl = e.target.closest(".chart-point");
+      if (!curEl || !svgEl.contains(curEl) || !state.seriesList.length) return;
+      const sIdx = Number(curEl.dataset.chartSeries || 0);
+      const curSeries = state.seriesList[sIdx];
+      if (!curSeries || !curSeries.length) return;
+      const pIdx = Math.max(0, curSeries.indexOf(curEl));
+
+      let nextSeriesIdx = sIdx;
+      let nextPointIdx = pIdx;
+      if (e.key === "ArrowRight") {
+        nextPointIdx = Math.min(curSeries.length - 1, pIdx + 1);
+      } else if (e.key === "ArrowLeft") {
+        nextPointIdx = Math.max(0, pIdx - 1);
+      } else if (e.key === "Home") {
+        nextPointIdx = 0;
+      } else if (e.key === "End") {
+        nextPointIdx = curSeries.length - 1;
+      } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && state.seriesList.length > 1) {
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        nextSeriesIdx = (sIdx + delta + state.seriesList.length) % state.seriesList.length;
+        const targetSeries = state.seriesList[nextSeriesIdx];
+        const curDate = curEl.dataset.chartDate || "";
+        const matchedIdx = curDate ? targetSeries.findIndex(el => el.dataset.chartDate === curDate) : -1;
+        nextPointIdx = matchedIdx >= 0 ? matchedIdx : Math.min(pIdx, targetSeries.length - 1);
+      } else {
+        return;
+      }
+
+      e.preventDefault();
+      const targetEl = applyRovingTabindex(state, nextSeriesIdx, nextPointIdx);
+      if (targetEl) {
+        targetEl.focus({ preventScroll: false });
+        if (typeof targetEl.scrollIntoView === "function") {
+          targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        setChartReadout(state, targetEl.getAttribute("aria-label") || "", false);
+      }
+    });
+
+    svgEl.addEventListener("focusin", (e) => {
+      const pt = e.target.closest(".chart-point");
+      if (!pt || !svgEl.contains(pt) || !state.seriesList.length) return;
+      const sIdx = Number(pt.dataset.chartSeries || 0);
+      const series = state.seriesList[sIdx] || [];
+      const pIdx = series.indexOf(pt);
+      if (pIdx >= 0) {
+        applyRovingTabindex(state, sIdx, pIdx);
+        if (typeof pt.scrollIntoView === "function") {
+          pt.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        const fromOutside = !e.relatedTarget || !svgEl.contains(e.relatedTarget);
+        setChartReadout(state, pt.getAttribute("aria-label") || "", fromOutside);
+      }
+    });
+
+    svgEl.addEventListener("pointerover", (e) => {
+      const pt = e.target.closest(".chart-point");
+      if (!pt || !svgEl.contains(pt) || pt === state.lastHoverEl) return;
+      state.lastHoverEl = pt;
+      setChartReadout(state, pt.getAttribute("aria-label") || "", true);
+    });
+
+    svgEl.addEventListener("pointerleave", () => {
+      state.lastHoverEl = null;
+    });
+
+    svgEl.addEventListener("click", (e) => {
+      const pt = e.target.closest(".chart-point");
+      if (!pt || !svgEl.contains(pt) || !state.seriesList.length) return;
+      const sIdx = Number(pt.dataset.chartSeries || 0);
+      const series = state.seriesList[sIdx] || [];
+      const pIdx = series.indexOf(pt);
+      if (pIdx >= 0) {
+        applyRovingTabindex(state, sIdx, pIdx);
+        setChartReadout(state, pt.getAttribute("aria-label") || "", true);
+      }
+    });
+  }
+
+  state.seriesList = seriesList;
+  state.readoutEl = readoutEl;
+  state.lastHoverEl = null;
+  if (!seriesList.length) {
+    if (readoutEl) {
+      readoutEl.setAttribute("aria-live", "off");
+      readoutEl.textContent = "";
+    }
+    return;
+  }
+
+  const activeEl = applyRovingTabindex(state, defaultSeriesIdx, defaultPointIdx);
+  if (readoutEl && activeEl) {
+    readoutEl.setAttribute("aria-live", "off");
+    readoutEl.textContent = activeEl.getAttribute("aria-label") || "";
+  }
+}
+
+function renderEmptySvg(svgEl, lines, optionsOrPrefix = {}) {
+  const opts = typeof optionsOrPrefix === "string"
+    ? { title: optionsOrPrefix }
+    : (optionsOrPrefix || {});
+  const { readoutEl = null, title = "", summaryEl = null } = opts;
+  const emptyMsg = lines.join(" ").replace(/\s+/g, " ").trim();
   svgEl.classList.add("is-empty");
   svgEl.setAttribute("viewBox", "0 0 360 110");
-  const msg = lines.join(" ").replace(/\s+/g, " ").trim();
-  svgEl.setAttribute("aria-label", labelPrefix ? `${labelPrefix} : ${msg}` : msg);
+  svgEl.setAttribute("aria-label", title ? `${title} : ${emptyMsg}` : emptyMsg);
   const startY = lines.length === 1 ? 58 : 48;
   const tspans = lines.map((line, idx) =>
     `<tspan x="180" y="${startY + idx * 18}">${escapeHtml(line)}</tspan>`
   ).join("");
-  svgEl.innerHTML = `<text text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
+  svgEl.innerHTML = `<text aria-hidden="true" text-anchor="middle" font-size="13" fill="currentColor" opacity="0.68">${tspans}</text>`;
+  clearChartControllerState(svgEl, readoutEl, emptyMsg);
+  if (summaryEl) {
+    summaryEl.textContent = emptyMsg;
+  }
 }
 
 function formatAxisDate(ymd, includeYear = false) {
@@ -124,7 +326,7 @@ function buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate) {
   return filtered;
 }
 
-export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
+export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl = null, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
   const filtered = measures.filter(m => m && isValidCalendarDate(m.date));
   const allSeries = measuresSorted
@@ -173,10 +375,7 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
           : ["Aucune donnée renseignée pour", "les courbes sélectionnées."])
         : ["Ajoutez une mesure pour afficher", "la courbe d'évolution."];
     }
-    renderEmptySvg(svgEl, lines, "Graphique d'évolution des mesures");
-    if (summaryEl) {
-      summaryEl.textContent = lines.join(" ").replace(/\s+/g, " ").trim();
-    }
+    renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures", summaryEl });
     return;
   }
 
@@ -187,10 +386,7 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
     const lines = windowStart
       ? ["1 seule date mesurée sur cette période.", "Élargissez le filtre ou ajoutez une pesée."]
       : ["1 seule date mesurée pour le moment.", "Ajoutez une 2e pesée pour tracer la courbe."];
-    renderEmptySvg(svgEl, lines, "Graphique d'évolution des mesures");
-    if (summaryEl) {
-      summaryEl.textContent = lines.join(" ").replace(/\s+/g, " ").trim();
-    }
+    renderEmptySvg(svgEl, lines, { readoutEl, title: "Graphique d'évolution des mesures", summaryEl });
     return;
   }
 
@@ -299,7 +495,11 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
              <text x="${dualAxis ? rightX - 4 : leftX + 4}" y="${Math.max(14, yMusRef - 5)}" text-anchor="${dualAxis ? "end" : "start"}" font-size="10.5" fill="var(--protein)">${escapeHtml(musLabel)}</text>`;
   }
 
-  let curvesSvg = "";
+  let polylinesSvg = "";
+  let pointsSvg = "";
+  const plottedKeys = [];
+  let firstSeriesLen = 0;
+
   activeKeys.forEach(key => {
     const meta = CHART_METRICS[key];
     const yFn = meta.axis === "kg" ? yKg : yPct;
@@ -318,16 +518,22 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
             trendVal: tr ? tr.trendWeight : v
           };
         });
-      curvesSvg += rawPts.map(p =>
-        `<circle data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1"><title>${escapeHtml(p.date)} · Poids brut : ${formatDec(p.val, 1)} kg · Tendance EWMA : ${formatDec(p.trendVal, 1)} kg</title></circle>`
-      ).join("");
+      if (rawPts.length) {
+        const sIdx = plottedKeys.length;
+        plottedKeys.push("weight");
+        if (sIdx === 0) firstSeriesLen = rawPts.length;
+        pointsSvg += rawPts.map((p, ptIdx) => {
+          const label = `${p.date} · Poids brut : ${formatDec(p.val, 1)} kg · Tendance EWMA : ${formatDec(p.trendVal, 1)} kg`;
+          return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="weight" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1" /></g>`;
+        }).join("");
+      }
 
       // Primary solid EWMA trend curve
       const trendPts = visibleTrendSeries
         .filter(p => p.date >= minDate && p.date <= maxDate)
         .map(p => ({ x: xForDate(p.date), y: yKg(p.trendWeight), date: p.date, raw: p.rawWeight, trend: p.trendWeight }));
       if (trendPts.length > 1) {
-        curvesSvg += `<polyline data-series="weight-trend" fill="none" stroke="${meta.color}" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="${trendPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+        polylinesSvg += `<polyline data-series="weight-trend" fill="none" stroke="${meta.color}" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="${trendPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
       }
       return;
     }
@@ -339,11 +545,17 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
       }
     });
     if (allPts.length > 1) {
-      curvesSvg += `<polyline data-series="${escapeHtml(key)}" fill="none" stroke="${meta.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+      polylinesSvg += `<polyline data-series="${escapeHtml(key)}" fill="none" stroke="${meta.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
     }
-    curvesSvg += allPts.map(p =>
-      `<circle data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}"><title>${escapeHtml(p.date)} · ${escapeHtml(meta.label)} : ${formatDec(p.val, 1)} ${escapeHtml(meta.unit)}</title></circle>`
-    ).join("");
+    if (allPts.length) {
+      const sIdx = plottedKeys.length;
+      plottedKeys.push(key);
+      if (sIdx === 0) firstSeriesLen = allPts.length;
+      pointsSvg += allPts.map((p, ptIdx) => {
+        const label = `${p.date} · ${meta.label} : ${formatDec(p.val, 1)} ${meta.unit}`;
+        return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}" /></g>`;
+      }).join("");
+    }
   });
 
   const includeYear = totalSpanDays > 300;
@@ -353,7 +565,7 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
     return `<text x="${t.x}" y="210" text-anchor="${anchor}" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(formatAxisDate(t.date, includeYear))}</text>`;
   }).join("");
 
-  svgEl.innerHTML = `${grid}${curvesSvg}${dateLabels}`;
+  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}${polylinesSvg}${dateLabels}</g><g class="chart-points">${pointsSvg}</g>`;
 
   const metricSummaries = activeKeys.map(k => {
     const meta = CHART_METRICS[k];
@@ -374,11 +586,20 @@ export function renderWeightChart({ svgEl, legendEl, summaryEl, measures, measur
   const periodTxt = series.length === 1
     ? `1 pesée le ${series[0].date}`
     : `${series.length} pesées du ${series[0].date} au ${series[series.length - 1].date}`;
+  const navHint = plottedKeys.length > 1
+    ? "Utilisez les flèches gauche et droite pour parcourir les dates, haut et bas pour changer de courbe."
+    : "Utilisez les flèches gauche et droite pour parcourir les points.";
   const ariaSummary = `Graphique d'évolution des mesures (${periodTxt}). ${metricSummaries.join(" ; ")}.`;
-  svgEl.setAttribute("aria-label", ariaSummary);
+  svgEl.setAttribute("aria-label", `${ariaSummary} ${navHint}`);
   if (summaryEl) {
     summaryEl.textContent = `${ariaSummary} Consultez le tableau Historique des pesées ci-dessous pour le détail complet.`;
   }
+
+  syncChartController(svgEl, {
+    readoutEl,
+    defaultSeriesIdx: 0,
+    defaultPointIdx: Math.max(0, firstSeriesLen - 1)
+  });
 }
 
 export function renderCalorieReport({
@@ -386,7 +607,8 @@ export function renderCalorieReport({
   statsEl,
   legendEl,
   svgEl,
-  tableBodyEl,
+  readoutEl = null,
+  tableBodyEl = null,
   meals,
   profile,
   dayType,
@@ -530,22 +752,20 @@ export function renderCalorieReport({
   legendEl.innerHTML = legendItems.join("");
 
   if (!allSortedDates.length) {
-    renderEmptySvg(
-      svgEl,
-      ["Enregistrez un repas pour afficher", "le rapport graphique des apports."],
-      "Rapport graphique des apports caloriques"
-    );
+    renderEmptySvg(svgEl, ["Enregistrez un repas pour afficher", "le rapport graphique des apports."], {
+      readoutEl,
+      title: "Rapport graphique des apports caloriques"
+    });
     if (tableBodyEl) {
       tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré.</td></tr>`;
     }
     return;
   }
   if (!loggedDays.length) {
-    renderEmptySvg(
-      svgEl,
-      ["Aucun repas enregistré sur cette période.", "Changez le filtre de temps ou la date."],
-      "Rapport graphique des apports caloriques"
-    );
+    renderEmptySvg(svgEl, ["Aucun repas enregistré sur cette période.", "Changez le filtre de temps ou la date."], {
+      readoutEl,
+      title: "Rapport graphique des apports caloriques"
+    });
     if (tableBodyEl) {
       tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré sur cette période.</td></tr>`;
     }
@@ -644,37 +864,50 @@ export function renderCalorieReport({
   const labelStep = displayDays.length > 14 ? Math.max(2, Math.ceil((displayDays.length - 1) / 5)) : 2;
   const selIdx = displayDays.findIndex(d => (d.isSel !== undefined ? d.isSel : d.date === selYmd));
   const rollingPts = [];
+  let staticLabels = "";
   const rollByDate = new Map();
 
   const bars = displayDays.map((d, i) => {
-    const cx = leftX + slotW * i + slotW / 2;
-    const x = cx - barW / 2;
+    const cx = Number((leftX + slotW * i + slotW / 2).toFixed(1));
+    const x = Number((cx - barW / 2).toFixed(1));
+    const bw = Number(barW.toFixed(1));
     const total = d.plan + d.extra;
-    const planH = (d.plan / yMax) * plotH;
-    const extraH = (d.extra / yMax) * plotH;
-    const yPlan = bottomY - planH;
-    const yExtra = yPlan - extraH;
+    const planH = Number(((d.plan / yMax) * plotH).toFixed(1));
+    const extraH = Number(((d.extra / yMax) * plotH).toFixed(1));
+    const yPlan = Number((bottomY - planH).toFixed(1));
+    const yExtra = Number((yPlan - extraH).toFixed(1));
     const isSel = d.isSel !== undefined ? d.isSel : (d.date === selYmd);
     const dm = `${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`;
-    const tip = d.hasLogs
-      ? (d.rangeStart && d.rangeStart !== d.rangeEnd
-          ? `${d.rangeStart} → ${d.rangeEnd} (${d.bucketDays} j) · Moy. ${formatInt(total)} kcal/j (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})`
-          : `${d.date} · Total ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})`)
-      : `${d.date} · Aucun repas enregistré`;
-    const selBg = isSel ? `<rect x="${x - 3}" y="${topY - 6}" width="${barW + 6}" height="${plotH + 10}" rx="5" fill="currentColor" opacity="0.07" />` : "";
-    const rectPlan = d.plan > 0 ? `<rect x="${x}" y="${yPlan}" width="${barW}" height="${Math.max(1, planH)}" fill="var(--accent)" rx="${d.extra > 0 ? 0 : Math.min(4, barW / 3)}"><title>${escapeHtml(tip)}</title></rect>` : "";
-    const rectExtra = d.extra > 0 ? `<rect x="${x}" y="${yExtra}" width="${barW}" height="${Math.max(1, extraH)}" fill="var(--fat)" rx="${Math.min(4, barW / 3)}"><title>${escapeHtml(tip)}</title></rect>` : "";
-    const emptyTick = !d.hasLogs ? `<circle cx="${cx}" cy="${bottomY - 2}" r="1.8" fill="currentColor" opacity="0.22"><title>${escapeHtml(tip)}</title></circle>` : "";
 
+    let rollTxt = "";
     if (d.hasLogs) {
       const rollDate = d.rollingDate || d.date;
       const roll = rollingByDate.get(rollDate);
       if (roll) {
         const rollRounded = Math.round(roll.avg);
         rollByDate.set(d.date, rollRounded);
-        rollingPts.push({ cx, y: yFor(roll.avg), date: rollDate, val: rollRounded, count: roll.count });
+        rollingPts.push({ cx, y: Number(yFor(roll.avg).toFixed(1)), date: rollDate, val: rollRounded, count: roll.count });
+        if (roll.count >= 2) {
+          rollTxt = ` · Moy. 7 j : ${formatInt(rollRounded)} kcal`;
+        }
       }
     }
+
+    const tip = d.hasLogs
+      ? (d.rangeStart && d.rangeStart !== d.rangeEnd
+          ? `${d.rangeStart} → ${d.rangeEnd} (${d.bucketDays} j) · Moy. ${formatInt(total)} kcal/j (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})${rollTxt}`
+          : `${d.date} · Apports caloriques : ${formatInt(total)} kcal (Plan ${formatInt(d.plan)} / Hors repas ${formatInt(d.extra)})${rollTxt}`)
+      : `${d.date} · Apports caloriques : aucun repas enregistré`;
+    const rx = Number(Math.min(4, barW / 3).toFixed(1));
+    const selBg = isSel ? `<rect x="${Number((x - 3).toFixed(1))}" y="${topY - 6}" width="${Number((barW + 6).toFixed(1))}" height="${plotH + 10}" rx="5" fill="currentColor" opacity="0.07" />` : "";
+    const fx = Number((x - 3).toFixed(1));
+    const fy = topY - 4;
+    const fw = Number((barW + 6).toFixed(1));
+    const fh = plotH + 8;
+    const focusBox = `<path class="chart-focus-box" d="M${fx} ${fy}h${fw}v${fh}h-${fw}Z" fill="transparent" />`;
+    const rectPlan = d.plan > 0 ? `<rect x="${x}" y="${yPlan}" width="${bw}" height="${Math.max(1, planH)}" fill="var(--accent)" rx="${d.extra > 0 ? 0 : rx}" />` : "";
+    const rectExtra = d.extra > 0 ? `<rect x="${x}" y="${yExtra}" width="${bw}" height="${Math.max(1, extraH)}" fill="var(--fat)" rx="${rx}" />` : "";
+    const emptyTick = !d.hasLogs ? `<circle cx="${cx}" cy="${bottomY - 2}" r="1.8" fill="currentColor" opacity="0.22" />` : "";
 
     const showKcalLbl = d.hasLogs && (displayDays.length <= 7 || isSel);
     const topLabelY = Math.max(26, yExtra - 5);
@@ -699,13 +932,15 @@ export function renderCalorieReport({
     const dateLbl = showDateLbl
       ? `<text x="${cx}" y="208" text-anchor="middle" font-size="9.5" font-weight="${isSel ? "700" : "400"}" fill="currentColor" opacity="${isSel ? "1" : "0.68"}">${escapeHtml(dm)}</text>`
       : "";
-    return `${selBg}${rectPlan}${rectExtra}${emptyTick}${totalLbl}${dateLbl}`;
+    staticLabels += `${totalLbl}${dateLbl}`;
+
+    return `<g class="chart-point chart-day-point" role="graphics-symbol" tabindex="-1" data-chart-index="${i}" data-chart-date="${escapeHtml(d.date)}" aria-label="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title>${selBg}${focusBox}${rectPlan}${rectExtra}${emptyTick}</g>`;
   }).join("");
 
   let trendSvg = "";
   if (rollingPts.length >= 2) {
     trendSvg = `<polyline fill="none" stroke="var(--carb)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="${rollingPts.map(pt => `${pt.cx},${pt.y}`).join(" ")}" />` +
-      rollingPts.map(pt => `<circle cx="${pt.cx}" cy="${pt.y}" r="3.2" fill="var(--carb)"><title>${escapeHtml(pt.date)} · Moy. mobile 7 j : ${formatInt(pt.val)} kcal (${pt.count} j)</title></circle>`).join("");
+      rollingPts.map(pt => `<circle cx="${pt.cx}" cy="${pt.y}" r="3.2" fill="var(--carb)" />`).join("");
   }
 
   let targetLine = "";
@@ -715,7 +950,7 @@ export function renderCalorieReport({
                   <text x="${rightX}" y="18" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--danger)">Cible ${formatInt(targetKcal)} kcal</text>`;
   }
 
-  svgEl.innerHTML = `${grid}${bars}${targetLine}${trendSvg}`;
+  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}</g><g class="chart-points">${bars}</g><g aria-hidden="true" pointer-events="none">${staticLabels}${targetLine}${trendSvg}</g>`;
 
   if (tableBodyEl) {
     tableBodyEl.innerHTML = days.map(d => {
@@ -748,5 +983,11 @@ export function renderCalorieReport({
     summaryParts.push(`moyenne mobile 7 j : ${formatInt(rollingPts[rollingPts.length - 1].val)} kcal`);
   }
   summaryParts.push(`date sélectionnée ${selYmd} : ${formatInt(totalKcal)} kcal`);
-  svgEl.setAttribute("aria-label", `${summaryParts.join(", ")}.`);
+  svgEl.setAttribute("aria-label", `${summaryParts.join(", ")}. Utilisez les flèches gauche et droite pour parcourir les jours.`);
+
+  syncChartController(svgEl, {
+    readoutEl,
+    defaultSeriesIdx: 0,
+    defaultPointIdx: selIdx >= 0 ? selIdx : Math.max(0, displayDays.length - 1)
+  });
 }

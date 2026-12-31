@@ -419,6 +419,9 @@ input, textarea, select {
   font-family: inherit;
   font-size: 1rem;
 }
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"] {
+  border-color: var(--danger);
+}
 .bar { height: 9px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: 6px; }
 .bar > span { display: block; height: 100%; background: var(--accent); transition: width 0.25s; }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
@@ -844,6 +847,45 @@ button.icon-nav-btn {
 }
 .chart-scroll svg.is-empty {
   min-width: 0;
+}
+.chart-point {
+  cursor: pointer;
+}
+.chart-point:focus {
+  outline: none;
+}
+.chart-day-point:hover .chart-focus-box {
+  fill: var(--accent-soft);
+  fill-opacity: 0.2;
+}
+.chart-day-point:focus .chart-focus-box,
+.chart-day-point:focus-visible .chart-focus-box {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  fill: var(--accent-soft);
+  fill-opacity: 0.28;
+}
+.chart-metric-point:hover .chart-focus-ring {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-opacity: 0.65;
+}
+.chart-metric-point:focus .chart-focus-ring,
+.chart-metric-point:focus-visible .chart-focus-ring {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  fill: var(--surface);
+  fill-opacity: 0.45;
+}
+.chart-metric-point:focus .chart-dot,
+.chart-metric-point:focus-visible .chart-dot {
+  r: 5.5;
+}
+.chart-readout {
+  margin: 8px 0 0;
+  min-height: 1.35em;
+  font-size: 0.82rem;
 }
 .courses-readable-grid {
   display: grid;

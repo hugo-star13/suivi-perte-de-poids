@@ -492,8 +492,9 @@
           <div class="cal-period-stats" id="calPeriodStats"></div>
           <div class="chart-legend" id="calorieChartLegend" aria-live="polite" style="margin-top:14px;"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du rapport calorique">
-            <svg id="calorieChart" viewBox="0 0 640 230" role="img" aria-label="Rapport graphique des apports caloriques" aria-describedby="calorieChartTableDetails"></svg>
+            <svg id="calorieChart" viewBox="0 0 640 230" role="group" aria-label="Rapport graphique des apports caloriques" aria-describedby="calorieChartTableDetails"></svg>
           </div>
+          <p class="chart-readout muted nums" id="calorieChartReadout" aria-live="off" aria-atomic="true"></p>
           <details class="recipe-inline" id="calorieChartTableDetails" style="margin-top:12px;border:1px solid var(--border-control);border-radius:10px;">
             <summary>
               <span>Tableau des données caloriques</span>
@@ -569,8 +570,9 @@
           <div class="cal-period-stats" id="measureSummaryGrid" style="margin-top:0;margin-bottom:12px;"></div>
           <div class="chart-legend" id="chartLegend" aria-live="polite"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du graphique d'évolution">
-            <svg id="weightChart" viewBox="0 0 640 230" role="img" aria-label="Graphique d'évolution des mesures" aria-describedby="weightChartSummary measureTable"></svg>
+            <svg id="weightChart" viewBox="0 0 640 230" role="group" aria-label="Graphique d'évolution des mesures" aria-describedby="weightChartSummary measureTable"></svg>
           </div>
+          <p class="chart-readout muted nums" id="weightChartReadout" aria-live="off" aria-atomic="true"></p>
           <p class="sr-only" id="weightChartSummary"></p>
         </div>
         <div class="card">
