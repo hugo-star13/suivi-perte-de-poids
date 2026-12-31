@@ -255,19 +255,19 @@
           <div class="grid-2">
             <div>
               <h3>Répartition de base (Jour moyen)</h3>
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Macronutriment</th><th>Grammes / j</th><th>Équiv. kcal</th><th>Part</th></tr></thead>
-                  <tbody id="macroSplitBody"></tbody>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de répartition des macronutriments">
+                <table role="table">
+                  <thead role="rowgroup"><tr role="row"><th role="columnheader">Macronutriment</th><th role="columnheader">Grammes / j</th><th role="columnheader">Équiv. kcal</th><th role="columnheader">Part</th></tr></thead>
+                  <tbody id="macroSplitBody" role="rowgroup"></tbody>
                 </table>
               </div>
             </div>
             <div>
               <h3>Adaptation cyclique (Training vs Off)</h3>
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Journée</th><th>Déficit</th><th>Cible</th><th>P</th><th>L</th><th>G</th></tr></thead>
-                  <tbody id="cyclicSplitBody"></tbody>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau d'adaptation cyclique Training et Off">
+                <table role="table">
+                  <thead role="rowgroup"><tr role="row"><th role="columnheader">Journée</th><th role="columnheader">Déficit</th><th role="columnheader">Cible</th><th role="columnheader">P</th><th role="columnheader">L</th><th role="columnheader">G</th></tr></thead>
+                  <tbody id="cyclicSplitBody" role="rowgroup"></tbody>
                 </table>
               </div>
             </div>
@@ -289,10 +289,10 @@
             <p id="metaPhaseSuggestionTxt"></p>
             <button class="action" id="metaApplyPhaseBtn" type="button">Appliquer</button>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Phase</th><th>Apports</th><th>Déclencheur</th><th>Priorité</th></tr></thead>
-              <tbody id="metaPlanBody"></tbody>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de stratégie de progression métabolique">
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">Phase</th><th role="columnheader">Apports</th><th role="columnheader">Déclencheur</th><th role="columnheader">Priorité</th></tr></thead>
+              <tbody id="metaPlanBody" role="rowgroup"></tbody>
             </table>
           </div>
         </div>
@@ -376,10 +376,10 @@
             <div class="muted nums" id="kcalSummary">0 / — kcal · 0 g P</div>
             <div class="bar"><span id="kcalBar" style="width:0%"></span></div>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
-            <table>
-              <thead><tr><th>Repas</th><th>Kcal</th><th>P / L / G</th><th></th></tr></thead>
-              <tbody id="mealList"></tbody>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau des repas enregistrés" style="margin-top:12px;">
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">Repas</th><th role="columnheader">Kcal</th><th role="columnheader">P / L / G</th><th role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
+              <tbody id="mealList" role="rowgroup"></tbody>
             </table>
           </div>
         </div>
@@ -511,10 +511,10 @@
         </div>
         <div class="card">
           <h3>Historique des pesées</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Date</th><th>Poids</th><th>MG %</th><th>Muscle %</th><th>Maigre (kg)</th><th>Eau %</th><th></th></tr></thead>
-              <tbody id="measureTable"></tbody>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau d'historique des pesées">
+            <table role="table">
+              <thead role="rowgroup"><tr role="row"><th role="columnheader">Date</th><th role="columnheader">Poids</th><th role="columnheader">MG %</th><th role="columnheader">Muscle %</th><th role="columnheader">Maigre (kg)</th><th role="columnheader">Eau %</th><th role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
+              <tbody id="measureTable" role="rowgroup"></tbody>
             </table>
           </div>
         </div>
