@@ -222,7 +222,35 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.fill("#pasteBackupBox", backupJson);
   page.once("dialog", (d) => d.accept());
   await page.click("#restorePasteBtn");
-  await page.waitForTimeout(250);
+  await page.waitForFunction(async () => {
+    return await new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("suivi_poids_db", 1);
+        req.onerror = () => resolve(false);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("kv")) {
+            db.close();
+            resolve(false);
+            return;
+          }
+          const tx = db.transaction("kv", "readonly");
+          const getReq = tx.objectStore("kv").get("snapshot_v1");
+          getReq.onsuccess = () => {
+            const snap = getReq.result;
+            db.close();
+            resolve(Boolean(snap && Array.isArray(snap.meals) && snap.meals.some((m) => m.name === "Repas test")));
+          };
+          getReq.onerror = () => {
+            db.close();
+            resolve(false);
+          };
+        };
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }, { timeout: 5000 });
   const corruptPayload = '[{"id":"corrupt_1","name":"Cassé"';
   await page.evaluate((raw) => {
     localStorage.setItem("seche_meals", raw);

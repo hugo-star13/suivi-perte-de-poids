@@ -2761,6 +2761,9 @@ function applyBackupObject(obj) {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   clearQuarantinedKeys({ removeCorruptValues: false });
   const persistRes = persistState();
+  if (persistRes && persistRes.idbStatus === "pending") {
+    flushPendingIdbSync();
+  }
   closeWelcomeModal(true);
   markAllTabsDirty();
   renderActiveTab(true);
@@ -2845,6 +2848,9 @@ document.getElementById("quarantineClearBtn").addEventListener("click", () => {
   clearQuarantinedKeys({ removeCorruptValues: true });
   userInteractedOnStartup = true;
   const saved = persistState();
+  if (saved && saved.idbStatus === "pending") {
+    flushPendingIdbSync();
+  }
   renderStorageHealthBanners();
   renderBrandAndDashboard();
   if (saved.ok) toast("Clés corrompues effacées, sauvegarde réactivée");

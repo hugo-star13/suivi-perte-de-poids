@@ -26,7 +26,7 @@ node --test tests/logic.test.mjs tests/sw.test.mjs
 Requires Node.js 22+ and Playwright Chromium (desktop `1280x800` and mobile `360x800` flows):
 
 ```bash
-npm install --no-save --silent playwright@1.50.1
-npx playwright install --with-deps chromium
+npm install --no-save --silent playwright@1.66.1
+npx --no-install playwright install --with-deps chromium
 node tests/e2e.spec.mjs
 ```

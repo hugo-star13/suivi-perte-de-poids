@@ -49,8 +49,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run Playwright E2E tests (Desktop & 360px Mobile)
+      - name: Install Playwright Chromium
         run: |
-          npm install --no-save --silent playwright@1.50.1
-          npx playwright install --with-deps chromium
-          node tests/e2e.spec.mjs
+          npm install --no-save --silent playwright@1.66.1
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests (Desktop & 360px Mobile)
+        run: node tests/e2e.spec.mjs
