@@ -92,10 +92,65 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
     assert.ok(bars > 0, `[${label}] expected bars in #calorieChart for ${r}`);
   }
 
-  // 4. Offline favorites chip loads product into results
+  // 3b. Keyboard navigation & live readout on #calorieChart
+  await page.click('[data-cal-range="7d"]');
+  assert.equal(await page.getAttribute("#calorieChart", "role"), "group", `[${label}] expected role="group" on #calorieChart`);
+  assert.equal(await page.locator('#calorieChart .chart-point[tabindex="0"]').count(), 1, `[${label}] expected single roving tabindex=0 on #calorieChart`);
+  const firstCalPoint = page.locator('#calorieChart .chart-point[tabindex="0"]');
+  await firstCalPoint.focus();
+  await page.keyboard.press("Home");
+  const calHomeReadout = (await page.textContent("#calorieChartReadout")).trim();
+  assert.ok(calHomeReadout.length > 0, `[${label}] expected #calorieChartReadout populated on Home`);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(100);
+  const calNextReadout = (await page.textContent("#calorieChartReadout")).trim();
+  assert.notEqual(calNextReadout, calHomeReadout, `[${label}] expected #calorieChartReadout to update on ArrowRight`);
+  await page.keyboard.press("End");
+  await page.waitForTimeout(100);
+  const calEndIdx = await page.evaluate(() => document.activeElement?.getAttribute("data-chart-index"));
+  const calCount = await page.locator("#calorieChart .chart-point").count();
+  assert.equal(Number(calEndIdx), calCount - 1, `[${label}] expected End key to focus last day in #calorieChart`);
+
+  // 3c. Post-delete focus restoration in #mealList
+  const firstDelMeal = page.locator("#mealList [data-del-meal] >> nth=0");
+  await firstDelMeal.focus();
+  await page.keyboard.press("Enter");
+  const mealFocusAfterDel = await page.evaluate(() => ({
+    tag: document.activeElement?.tagName,
+    isDel: document.activeElement?.hasAttribute("data-del-meal"),
+    id: document.activeElement?.id
+  }));
+  assert.ok(mealFocusAfterDel.isDel || mealFocusAfterDel.id === "quickMealSelect", `[${label}] expected focus preserved after meal delete, got ${JSON.stringify(mealFocusAfterDel)}`);
+
+  // 4. Offline favorites chip loads product into results & aligns accessible name with visible text
+  const chipNamesOk = await page.evaluate(() => {
+    const chips = Array.from(document.querySelectorAll(".saved-food-chip .chip-load"));
+    return chips.length > 0 && chips.every(btn => {
+      const visible = Array.from(btn.childNodes)
+        .filter(n => !(n.nodeType === 1 && n.getAttribute("aria-hidden") === "true"))
+        .map(n => n.textContent)
+        .join("")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+      const name = (btn.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
+      return name.includes(visible);
+    });
+  });
+  assert.ok(chipNamesOk, `[${label}] expected button.chip-load aria-label to include visible text`);
   await page.click(".saved-food-chip .chip-load >> nth=0");
   const offCount = await page.locator("#foodSearchResults .off-item").count();
   assert.equal(offCount, 1, `[${label}] expected offline favorite loaded`);
+
+  // 4b. Post-delete focus restoration in #savedFoodsWrap
+  const firstDelSaved = page.locator("#savedFoodsWrap [data-del-saved] >> nth=0");
+  await firstDelSaved.focus();
+  await page.keyboard.press("Enter");
+  const savedFocusAfterDel = await page.evaluate(() => ({
+    isDel: document.activeElement?.hasAttribute("data-del-saved"),
+    id: document.activeElement?.id
+  }));
+  assert.ok(savedFocusAfterDel.isDel || savedFocusAfterDel.id === "foodSearchQuery", `[${label}] expected focus preserved after saved-food delete, got ${JSON.stringify(savedFocusAfterDel)}`);
 
   // 5. Menu & Courses single copy button, readable list & phase scaling
   await page.click(`[data-tab="menu"] >> visible=true`);
@@ -119,14 +174,48 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const focusedId = await page.evaluate(() => document.activeElement?.getAttribute("data-step-id"));
   assert.equal(focusedId, stepId, `[${label}] expected checkbox focus to remain preserved`);
 
-  // 7. Measures & multi-curve chart + profile musclePct field
+  // 7. Measures & multi-curve chart + profile musclePct field & error alert semantics
   await page.click(`[data-tab="meta"] >> visible=true`);
   assert.equal(await page.locator("#pMuscle").count(), 1, `[${label}] expected #pMuscle in profile calculator`);
+  assert.equal(await page.getAttribute("#profileFormError", "role"), "alert", `[${label}] expected role="alert" on #profileFormError`);
+  assert.equal(await page.getAttribute("#profileFormError", "aria-atomic"), "true", `[${label}] expected aria-atomic="true" on #profileFormError`);
+  const origAge = await page.inputValue("#pAge");
+  await page.fill("#pAge", "5");
+  await page.waitForSelector("#profileFormError:not(.hidden)");
+  assert.equal(await page.getAttribute("#pAge", "aria-invalid"), "true", `[${label}] expected aria-invalid="true" on #pAge`);
+  assert.equal(await page.getAttribute("#pAge", "aria-describedby"), "profileFormError", `[${label}] expected aria-describedby="profileFormError" on #pAge`);
+  await page.fill("#pAge", origAge);
+  await page.waitForSelector("#profileFormError", { state: "hidden" });
+  assert.equal(await page.getAttribute("#pAge", "aria-invalid"), null, `[${label}] expected aria-invalid cleared on #pAge`);
+
   await page.click(`[data-tab="measures"] >> visible=true`);
   assert.equal(await page.locator("#measureSummaryGrid .stat-box").count(), 4, `[${label}] expected 4 summary cards`);
   await page.click('#chartMetricPills [data-metric="muscle"]');
   await page.click('#chartMetricPills [data-metric="lean"]');
   assert.ok((await page.locator("#weightChart polyline").count()) >= 3, `[${label}] expected >=3 chart curves`);
+
+  // 7b. Keyboard navigation, series switch & readout on #weightChart
+  assert.equal(await page.getAttribute("#weightChart", "role"), "group", `[${label}] expected role="group" on #weightChart`);
+  assert.equal(await page.locator('#weightChart .chart-point[tabindex="0"]').count(), 1, `[${label}] expected single roving tabindex=0 on #weightChart`);
+  const activeWeightPt = page.locator('#weightChart .chart-point[tabindex="0"]');
+  await activeWeightPt.focus();
+  const initialMetric = await page.evaluate(() => document.activeElement?.getAttribute("data-metric"));
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(100);
+  const switchedMetric = await page.evaluate(() => document.activeElement?.getAttribute("data-metric"));
+  assert.notEqual(switchedMetric, initialMetric, `[${label}] expected ArrowDown to switch metric series on #weightChart`);
+  const weightReadout = (await page.textContent("#weightChartReadout")).trim();
+  assert.ok(weightReadout.length > 0, `[${label}] expected #weightChartReadout populated`);
+
+  // 7c. Post-delete focus restoration in #measureTable
+  const firstDelMeasure = page.locator("#measureTable [data-del-measure] >> nth=0");
+  await firstDelMeasure.focus();
+  await page.keyboard.press("Enter");
+  const measureFocusAfterDel = await page.evaluate(() => ({
+    isDel: document.activeElement?.hasAttribute("data-del-measure"),
+    id: document.activeElement?.id
+  }));
+  assert.ok(measureFocusAfterDel.isDel || measureFocusAfterDel.id === "mWeight", `[${label}] expected focus preserved after measure delete, got ${JSON.stringify(measureFocusAfterDel)}`);
 
   // 8. Backup round-trip (UI export button timestamp + wipe + paste restore)
   await page.click(`[data-tab="backup"] >> visible=true`);

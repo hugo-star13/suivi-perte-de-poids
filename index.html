@@ -219,7 +219,7 @@
             <input id="pUseKatch" type="checkbox" />
             <span>Utiliser Katch-McArdle si la masse maigre (kg) ou la masse grasse (%) est renseignée</span>
           </label>
-          <p class="error-text hidden" id="profileFormError"></p>
+          <p class="error-text hidden" id="profileFormError" role="alert" aria-atomic="true"></p>
 
           <div class="pill-row" style="margin-top:14px;margin-bottom:0;">
             <button class="action" id="saveProfileBtn" type="button">Enregistrer &amp; appliquer ce profil</button>
@@ -457,8 +457,9 @@
           <div class="cal-period-stats" id="calPeriodStats"></div>
           <div class="chart-legend" id="calorieChartLegend" aria-live="polite" style="margin-top:14px;"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du rapport calorique">
-            <svg id="calorieChart" viewBox="0 0 640 230" role="img" aria-label="Rapport graphique des apports caloriques"></svg>
+            <svg id="calorieChart" viewBox="0 0 640 230" role="group" aria-label="Rapport graphique des apports caloriques"></svg>
           </div>
+          <p class="chart-readout muted nums" id="calorieChartReadout" aria-live="polite" aria-atomic="true"></p>
         </div>
       </section>
 
@@ -506,8 +507,9 @@
           <div class="cal-period-stats" id="measureSummaryGrid" style="margin-top:0;margin-bottom:12px;"></div>
           <div class="chart-legend" id="chartLegend" aria-live="polite"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du graphique d'évolution">
-            <svg id="weightChart" viewBox="0 0 640 230" role="img" aria-label="Graphique d'évolution des mesures"></svg>
+            <svg id="weightChart" viewBox="0 0 640 230" role="group" aria-label="Graphique d'évolution des mesures"></svg>
           </div>
+          <p class="chart-readout muted nums" id="weightChartReadout" aria-live="polite" aria-atomic="true"></p>
         </div>
         <div class="card">
           <h3>Historique des pesées</h3>
