@@ -1,11 +1,11 @@
 import { formatQtyNumber, parseNullableNumber } from "./utils.js";
 
-export const OFF_FIELDS_SEARCH = "code,product_name,product_name_fr,brands,nutriments,serving_size,serving_quantity";
-export const OFF_FIELDS_PRODUCT = "code,product_name,product_name_fr,brands,nutriments,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit";
+const OFF_FIELDS_SEARCH = "code,product_name,product_name_fr,brands,nutriments,serving_size,serving_quantity";
+const OFF_FIELDS_PRODUCT = "code,product_name,product_name_fr,brands,nutriments,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit";
 
 export const MAX_SAVED_FOODS = 40;
 
-export function makeUserError(msg) {
+function makeUserError(msg) {
   const e = new Error(msg);
   e.isUserMsg = true;
   return e;
@@ -26,7 +26,7 @@ export function parseQtyWithUnit(str) {
   return { value: val, unit: rawUnit, rawLabel: match[0] };
 }
 
-export function getProductUnits(p, n = {}) {
+function getProductUnits(p, n = {}) {
   const pqu = String(p.product_quantity_unit || "").trim().toLowerCase();
   const servingParsed = parseQtyWithUnit(String(p.serving_size || ""));
   const qtyParsed = parseQtyWithUnit(String(p.quantity || ""));
