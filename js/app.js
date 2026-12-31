@@ -66,6 +66,8 @@ import {
   loadLastBackupIso,
   loadDemoModeFlag,
   persistAllState,
+  persistStateKeys,
+  flushPendingIdbSync,
   hydrateFromIdbIfEmpty,
   clearIdbMirror,
   requestPersistentStorage,
@@ -126,8 +128,12 @@ function getStateSnapshot() {
   };
 }
 
-function persistState() {
-  persistAllState(getStateSnapshot());
+function persistState(keys) {
+  if (keys === undefined || keys === null) {
+    persistAllState(getStateSnapshot());
+    return;
+  }
+  persistStateKeys(getStateSnapshot(), keys);
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +308,7 @@ document.getElementById("scannerModal").addEventListener("click", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     scannerController.stop(false);
+    flushPendingIdbSync();
     return;
   }
   const todayNow = getTodayYmd();
@@ -315,7 +322,10 @@ document.addEventListener("visibilitychange", () => {
     renderMeals();
   }
 });
-window.addEventListener("pagehide", () => scannerController.stop(false));
+window.addEventListener("pagehide", () => {
+  scannerController.stop(false);
+  flushPendingIdbSync();
+});
 
 document.addEventListener("keydown", (e) => {
   const scannerModal = document.getElementById("scannerModal");
@@ -824,7 +834,8 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       nextProfile.startDate = getTodayYmd();
       document.getElementById("pStartDate").value = nextProfile.startDate;
     }
-    if (!phaseStartedAt || clearedDemo) {
+    const phaseStartedChanged = !phaseStartedAt || clearedDemo;
+    if (phaseStartedChanged) {
       phaseStartedAt = nextProfile.startDate;
     }
     userInteractedOnStartup = true;
@@ -832,7 +843,11 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     profile = nextProfile;
     errEl.classList.add("hidden");
     closeWelcomeModal(false);
-    persistState();
+    if (clearedDemo) {
+      persistState();
+    } else {
+      persistState(phaseStartedChanged ? ["profile", "phaseStartedAt"] : ["profile"]);
+    }
     renderBrandAndDashboard();
     renderCalculatorPreview(profile);
     if (clearedDemo) {
@@ -873,7 +888,11 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
   fillProfileForm(profile);
-  persistState();
+  if (clearedDemo) {
+    persistState();
+  } else {
+    persistState(["profile", "phaseStartedAt"]);
+  }
   renderBrandAndDashboard();
   renderCalculatorPreview(profile);
   if (clearedDemo) {
@@ -961,7 +980,7 @@ document.getElementById("welcomeDismissBtn").addEventListener("click", () => clo
 document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
   p.addEventListener("click", () => {
     dayType = p.dataset.type;
-    persistState();
+    persistState(["dayType"]);
     renderBrandAndDashboard();
     renderCalorieReport();
   });
@@ -995,12 +1014,13 @@ function syncPhasePills() {
 
 function setMetaPhase(phaseId) {
   if (!META_PHASES[phaseId]) return;
-  if (phaseId !== metaPhase) {
+  const phaseChanged = phaseId !== metaPhase;
+  if (phaseChanged) {
     phaseStartedAt = getTodayYmd();
     safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   }
   metaPhase = phaseId;
-  persistState();
+  persistState(phaseChanged ? ["metaPhase", "phaseStartedAt"] : ["metaPhase"]);
   syncPhasePills();
   renderBrandAndDashboard();
   updateLiveCalculatorPreview();
@@ -1033,7 +1053,7 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   if (!isValidCalendarDate(val)) return;
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  persistState(["phaseStartedAt"]);
   renderPhaseTimelineAndSuggestion();
   toast("Date de début de phase mise à jour");
 });
@@ -1359,13 +1379,13 @@ document.getElementById("batchChecklist").addEventListener("change", (e) => {
   const id = e.target.dataset.stepId;
   if (!id) return;
   checkedSteps[id] = Boolean(e.target.checked);
-  persistState();
+  persistState(["checkedSteps"]);
   updateBatchProgressOnly();
 });
 
 document.getElementById("resetBatchBtn").addEventListener("click", () => {
   checkedSteps = {};
-  persistState();
+  persistState(["checkedSteps"]);
   document.querySelectorAll('#batchChecklist input[type="checkbox"][data-step-id]').forEach(input => {
     input.checked = false;
   });
@@ -1373,7 +1393,7 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 });
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
-  persistState();
+  persistState(["rotationIdx"]);
   renderMenu();
   renderQuickMealSelect();
   toast("Nouvelle rotation générée");
@@ -1500,7 +1520,7 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     g: Math.min(1500, Math.max(0, Math.round(m.g * mult))),
     source: "plan"
   });
-  persistState();
+  persistState(["meals"]);
   renderMeals();
   toast("Repas du plan ajouté au journal");
 });
@@ -1573,7 +1593,7 @@ document.getElementById("mealList").addEventListener("click", (e) => {
   const before = meals.length;
   meals = meals.filter(m => m.id !== id);
   if (meals.length === before) return;
-  persistState();
+  persistState(["meals"]);
   renderMeals();
 });
 
@@ -1623,7 +1643,7 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
   ["mealName", "mealKcal", "mealP", "mealL", "mealG"].forEach(id => {
     document.getElementById(id).value = "";
   });
-  persistState();
+  persistState(["meals"]);
   renderMeals();
   toast("Aliment hors repas ajouté");
 });
@@ -1659,7 +1679,7 @@ document.getElementById("savedFoodsWrap").addEventListener("click", (e) => {
   const delBtn = e.target.closest("[data-del-saved]");
   if (delBtn) {
     savedFoods = removeSavedFood(savedFoods, delBtn.dataset.delSaved);
-    persistState();
+    persistState(["savedFoods"]);
     renderSavedFoods();
     if (lastFoodResults.length) renderFoodSearchResults();
     return;
@@ -1824,7 +1844,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     const item = lastFoodResults[idx];
     if (!item) return;
     savedFoods = toggleFavoriteFood(savedFoods, item);
-    persistState();
+    persistState(["savedFoods"]);
     renderSavedFoods();
     const nowFav = isSavedFavorite(item);
     favBtn.classList.toggle("is-fav", nowFav);
@@ -1869,7 +1889,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     source: "extra"
   });
   savedFoods = upsertSavedFood(savedFoods, item);
-  persistState();
+  persistState(["meals", "savedFoods"]);
   renderSavedFoods();
   renderMeals();
   toast("Aliment hors repas ajouté");
@@ -2039,7 +2059,7 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
   const before = measures.length;
   measures = measures.filter(m => m.id !== id);
   if (measures.length === before) return;
-  persistState();
+  persistState(["measures"]);
   renderMeasuresTable();
   renderChart();
   renderBrandAndDashboard();
@@ -2060,7 +2080,7 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
     }, measures.length);
     measures.push(entry);
     ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
-    persistState();
+    persistState(["measures"]);
     renderMeasuresTable();
     renderChart();
     renderBrandAndDashboard();
@@ -2117,7 +2137,7 @@ function recordExportTimestamp() {
   lastBackupIso = new Date().toISOString();
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   backupReminderSnoozed = false;
-  persistState();
+  persistState(["lastBackupIso"]);
   renderBackupMeta();
   renderBrandAndDashboard();
 }

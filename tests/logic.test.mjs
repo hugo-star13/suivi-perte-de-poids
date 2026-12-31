@@ -27,6 +27,14 @@ import {
   MAX_SAVED_FOODS
 } from "../js/off.js";
 import {
+  STORAGE_KEYS,
+  IDB_SYNC_DEBOUNCE_MS,
+  persistAllState,
+  persistStateKeys,
+  flushPendingIdbSync,
+  cancelPendingIdbSync,
+  clearIdbMirror,
+  syncStateToIdb,
   buildBackupObject,
   validateBackupObject,
   shouldRemindBackup
@@ -454,5 +462,266 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     assert.equal(pulled.data.measures.length, backup.data.measures.length);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+function createStorageAndIdbMocks() {
+  const store = new Map();
+  const setCalls = [];
+  const removeCalls = [];
+  const localStorageMock = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      const str = String(v);
+      store.set(k, str);
+      setCalls.push({ key: k, value: str, bytes: Buffer.byteLength(str, "utf8") });
+    },
+    removeItem: (k) => {
+      store.delete(k);
+      removeCalls.push(k);
+    },
+    clear: () => store.clear()
+  };
+
+  const idbData = new Map();
+  const idbStats = {
+    openCount: 0,
+    closeCount: 0,
+    putCount: 0,
+    deleteCount: 0,
+    lastDb: null,
+    failNextTx: false
+  };
+
+  const indexedDBMock = {
+    open: () => {
+      idbStats.openCount++;
+      const req = {};
+      queueMicrotask(() => {
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => {},
+          onclose: null,
+          onversionchange: null,
+          close: () => {
+            idbStats.closeCount++;
+          },
+          transaction: () => {
+            if (idbStats.failNextTx) {
+              idbStats.failNextTx = false;
+              throw new Error("Simulated stale IDB connection");
+            }
+            const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+            tx.objectStore = () => ({
+              put: (val, key) => {
+                idbStats.putCount++;
+                idbData.set(key, structuredClone(val));
+                queueMicrotask(() => { if (tx.oncomplete) tx.oncomplete(); });
+              },
+              get: (key) => {
+                const getReq = { result: idbData.get(key), onsuccess: null, onerror: null };
+                queueMicrotask(() => { if (getReq.onsuccess) getReq.onsuccess(); });
+                return getReq;
+              },
+              delete: (key) => {
+                idbStats.deleteCount++;
+                idbData.delete(key);
+                queueMicrotask(() => { if (tx.oncomplete) tx.oncomplete(); });
+              }
+            });
+            return tx;
+          }
+        };
+        idbStats.lastDb = db;
+        req.result = db;
+        if (req.onsuccess) req.onsuccess();
+      });
+      return req;
+    }
+  };
+
+  return { store, setCalls, removeCalls, localStorageMock, idbData, idbStats, indexedDBMock };
+}
+
+function makeSampleState(overrides = {}) {
+  const demo = createDemoSnapshot("2026-12-30");
+  return {
+    profile: demo.profile,
+    dayType: demo.dayType,
+    metaPhase: demo.metaPhase,
+    phaseStartedAt: demo.phaseStartedAt,
+    rotationIdx: demo.rotationIdx,
+    meals: demo.meals,
+    measures: demo.measures,
+    checkedSteps: { ...demo.checkedSteps },
+    savedFoods: demo.savedFoods,
+    lastBackupIso: "2026-12-30T10:00:00.000Z",
+    isDemoMode: false,
+    ...overrides
+  };
+}
+
+test("persistStateKeys writes only requested keys and persistStateKeys(state) falls back to all 11 keys", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  const mocks = createStorageAndIdbMocks();
+  globalThis.localStorage = mocks.localStorageMock;
+  globalThis.indexedDB = mocks.indexedDBMock;
+
+  try {
+    const state = makeSampleState({ checkedSteps: { s1: true } });
+    persistStateKeys(state, ["checkedSteps"]);
+
+    assert.equal(mocks.setCalls.length, 1);
+    assert.equal(mocks.setCalls[0].key, STORAGE_KEYS.checkedSteps);
+    assert.equal(mocks.removeCalls.length, 0);
+    assert.equal(mocks.store.size, 1);
+
+    mocks.setCalls.length = 0;
+    mocks.removeCalls.length = 0;
+
+    // Omitting keys falls back to writing/removing all 11 persisted keys
+    persistStateKeys(state);
+    const touched = new Set([
+      ...mocks.setCalls.map(c => c.key),
+      ...mocks.removeCalls
+    ]);
+    assert.equal(touched.size, 11);
+    assert.ok(touched.has(STORAGE_KEYS.profile));
+    assert.ok(touched.has(STORAGE_KEYS.checkedSteps));
+    assert.ok(touched.has(STORAGE_KEYS.demoMode));
+    assert.ok(touched.has(STORAGE_KEYS.lastBackup));
+
+    cancelPendingIdbSync();
+  } finally {
+    cancelPendingIdbSync();
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
+  }
+});
+
+test("15-checkbox burst writes 15 localStorage updates and coalesces into 1 IDB put on a reused connection", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  const mocks = createStorageAndIdbMocks();
+  globalThis.localStorage = mocks.localStorageMock;
+  globalThis.indexedDB = mocks.indexedDBMock;
+
+  try {
+    const state = makeSampleState({ checkedSteps: {} });
+    for (let i = 1; i <= 15; i++) {
+      state.checkedSteps[`step_${i}`] = true;
+      persistStateKeys(state, ["checkedSteps"]);
+    }
+
+    assert.equal(mocks.setCalls.length, 15);
+    assert.ok(mocks.setCalls.every(c => c.key === STORAGE_KEYS.checkedSteps));
+    // Debounced: no IDB write should have fired yet synchronously
+    assert.equal(mocks.idbStats.openCount, 0);
+    assert.equal(mocks.idbStats.putCount, 0);
+
+    await new Promise(r => setTimeout(r, IDB_SYNC_DEBOUNCE_MS + 60));
+
+    assert.equal(mocks.idbStats.openCount, 1);
+    assert.equal(mocks.idbStats.putCount, 1);
+    assert.equal(mocks.idbStats.closeCount, 0);
+    assert.equal(Object.keys(mocks.idbData.get("snapshot_v1").checkedSteps).length, 15);
+
+    // Subsequent write reuses the cached IDBDatabase connection without re-opening
+    state.checkedSteps.step_16 = true;
+    persistStateKeys(state, ["checkedSteps"]);
+    const flushed = await flushPendingIdbSync();
+    assert.equal(flushed, true);
+    assert.equal(mocks.idbStats.openCount, 1);
+    assert.equal(mocks.idbStats.putCount, 2);
+    assert.equal(mocks.idbData.get("snapshot_v1").checkedSteps.step_16, true);
+  } finally {
+    cancelPendingIdbSync();
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
+  }
+});
+
+test("flushPendingIdbSync flushes immediately and clearIdbMirror cancels pending writes", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  const mocks = createStorageAndIdbMocks();
+  globalThis.localStorage = mocks.localStorageMock;
+  globalThis.indexedDB = mocks.indexedDBMock;
+
+  try {
+    const state = makeSampleState({ dayType: "train" });
+    persistStateKeys(state, ["dayType"]);
+    assert.equal(mocks.idbStats.putCount, 0);
+
+    // Immediate flush (used by visibilitychange hidden & pagehide)
+    const flushed = await flushPendingIdbSync();
+    assert.equal(flushed, true);
+    assert.equal(mocks.idbStats.putCount, 1);
+    assert.equal(mocks.idbData.get("snapshot_v1").dayType, "train");
+
+    // Calling flush again with nothing pending is a no-op
+    assert.equal(await flushPendingIdbSync(), false);
+    assert.equal(mocks.idbStats.putCount, 1);
+
+    // Schedule another write, then wipe with clearIdbMirror before debounce elapses
+    state.dayType = "off";
+    persistStateKeys(state, ["dayType"]);
+    const cleared = await clearIdbMirror();
+    assert.equal(cleared, true);
+    assert.equal(mocks.idbData.has("snapshot_v1"), false);
+
+    // Wait past debounce window to ensure cancelled write does NOT resurrect snapshot_v1
+    await new Promise(r => setTimeout(r, IDB_SYNC_DEBOUNCE_MS + 60));
+    assert.equal(mocks.idbStats.putCount, 1);
+    assert.equal(mocks.idbData.has("snapshot_v1"), false);
+  } finally {
+    cancelPendingIdbSync();
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
+  }
+});
+
+test("demo mode never writes to IDB, secrets are excluded, and IDB handle resets on close/versionchange/error", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  const mocks = createStorageAndIdbMocks();
+  globalThis.localStorage = mocks.localStorageMock;
+  globalThis.indexedDB = mocks.indexedDBMock;
+
+  try {
+    const demoState = makeSampleState({ isDemoMode: true, gistToken: "secret_token" });
+    persistAllState(demoState);
+    assert.equal(await flushPendingIdbSync(), false);
+    assert.equal(mocks.idbStats.openCount, 0);
+    assert.equal(mocks.idbStats.putCount, 0);
+
+    // Real state write opens connection once and excludes secrets
+    const realState = makeSampleState({ isDemoMode: false, gistToken: "secret_token" });
+    persistStateKeys(realState, ["dayType"]);
+    await flushPendingIdbSync();
+    assert.equal(mocks.idbStats.openCount, 1);
+    assert.equal("gistToken" in mocks.idbData.get("snapshot_v1"), false);
+
+    // Simulate browser closing the connection via onclose -> next write re-opens
+    mocks.idbStats.lastDb.onclose();
+    await syncStateToIdb(mocks.idbData.get("snapshot_v1"));
+    assert.equal(mocks.idbStats.openCount, 2);
+
+    // Simulate onversionchange -> closes and clears cached handle -> next write re-opens
+    mocks.idbStats.lastDb.onversionchange();
+    assert.equal(mocks.idbStats.closeCount, 1);
+    await syncStateToIdb(mocks.idbData.get("snapshot_v1"));
+    assert.equal(mocks.idbStats.openCount, 3);
+
+    // Simulate transaction error on cached handle -> clears cache and retries once
+    mocks.idbStats.failNextTx = true;
+    const ok = await syncStateToIdb(mocks.idbData.get("snapshot_v1"));
+    assert.equal(ok, true);
+    assert.equal(mocks.idbStats.openCount, 4);
+  } finally {
+    cancelPendingIdbSync();
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
   }
 });
