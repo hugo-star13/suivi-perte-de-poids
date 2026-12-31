@@ -264,6 +264,81 @@ export function getProfileMusclePct(prof) {
   return prof.musclePct >= 5 && prof.musclePct <= 95 ? prof.musclePct : null;
 }
 
+export function computeWeightTrendSeries(measures, { alpha = 0.1 } = {}) {
+  if (!Array.isArray(measures) || !measures.length) return [];
+  const baseAlpha = Number.isFinite(alpha) && alpha > 0 && alpha <= 1 ? alpha : 0.1;
+  const byDate = new Map();
+  measures.forEach(m => {
+    if (!m || !isValidCalendarDate(m.date) || typeof m.weight !== "number" || !Number.isFinite(m.weight) || m.weight <= 0) {
+      return;
+    }
+    const prev = byDate.get(m.date);
+    if (prev) {
+      prev.sum += m.weight;
+      prev.count += 1;
+    } else {
+      byDate.set(m.date, { date: m.date, sum: m.weight, count: 1 });
+    }
+  });
+  const daily = Array.from(byDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(d => ({
+      date: d.date,
+      rawWeight: d.sum / d.count,
+      count: d.count
+    }));
+  if (!daily.length) return [];
+
+  const result = [];
+  let prevTrend = daily[0].rawWeight;
+  for (let i = 0; i < daily.length; i++) {
+    const curr = daily[i];
+    let trendWeight = curr.rawWeight;
+    if (i > 0) {
+      const dt = Math.max(1, diffDaysYmd(daily[i - 1].date, curr.date));
+      const stepAlpha = 1 - Math.pow(1 - baseAlpha, dt);
+      trendWeight = prevTrend + stepAlpha * (curr.rawWeight - prevTrend);
+    }
+    prevTrend = trendWeight;
+    result.push({
+      date: curr.date,
+      rawWeight: Number(curr.rawWeight.toFixed(4)),
+      trendWeight: Number(trendWeight.toFixed(4)),
+      count: curr.count
+    });
+  }
+  return result;
+}
+
+export function computeWeightTrendSummary(measures, options = {}) {
+  const series = computeWeightTrendSeries(measures, options);
+  if (!series.length) return null;
+  const latest = series[series.length - 1];
+  const windowStart = addDaysYmd(latest.date, -14);
+  const inWindow = series.filter(p => p.date >= windowStart && p.date <= latest.date);
+  const ref = inWindow.length >= 2 ? inWindow[0] : (series.length >= 2 ? series[0] : null);
+
+  let trendDeltaKg = null;
+  let trendSpanDays = 0;
+  let weeklyRateKg = null;
+  if (ref) {
+    const span = diffDaysYmd(ref.date, latest.date);
+    if (span >= 7) {
+      trendDeltaKg = Number((latest.trendWeight - ref.trendWeight).toFixed(2));
+      trendSpanDays = span;
+      weeklyRateKg = Number(((trendDeltaKg / span) * 7).toFixed(2));
+    }
+  }
+  return {
+    latestDate: latest.date,
+    latestRawWeight: latest.rawWeight,
+    latestTrendWeight: latest.trendWeight,
+    trendDeltaKg,
+    trendSpanDays,
+    weeklyRateKg
+  };
+}
+
 export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStartedAt = "", measures = [], todayYmd = getTodayYmd() }) {
   if (!profile || !profile.configured || typeof profile.weightKg !== "number" || typeof profile.targetWeightKg !== "number") {
     return null;
@@ -284,16 +359,22 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
   const daysInPhase = Math.max(0, diffDaysYmd(phaseStart, todayYmd));
 
   const latest = chrono.length ? chrono[chrono.length - 1] : null;
+  const trendSeries = computeWeightTrendSeries(chrono);
   const windowStart = addDaysYmd(todayYmd, -14);
-  const inWindow = chrono.filter(m => m.date >= windowStart && m.date <= todayYmd);
-  const refMeasure = inWindow.length >= 2 ? inWindow[0] : (chrono.length >= 2 ? chrono[0] : null);
+  const inWindow = trendSeries.filter(p => p.date >= windowStart && p.date <= todayYmd);
+  const latestTrend = inWindow.length >= 2
+    ? inWindow[inWindow.length - 1]
+    : (trendSeries.length ? trendSeries[trendSeries.length - 1] : null);
+  const refTrend = inWindow.length >= 2
+    ? inWindow[0]
+    : (trendSeries.length >= 2 ? trendSeries[0] : null);
 
   let trendKg = null;
   let trendSpanDays = 0;
-  if (latest && refMeasure) {
-    const span = diffDaysYmd(refMeasure.date, latest.date);
+  if (latestTrend && refTrend) {
+    const span = diffDaysYmd(refTrend.date, latestTrend.date);
     if (span >= 7) {
-      trendKg = Number((latest.weight - refMeasure.weight).toFixed(1));
+      trendKg = Number((latestTrend.trendWeight - refTrend.trendWeight).toFixed(1));
       trendSpanDays = span;
     }
   }
@@ -342,7 +423,7 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
     const weeks = Math.floor(daysInPhase / 7);
     const detail = trendTxt
       ? (isPlateau ? ` Tendance récente quasi stable (${trendTxt}) : plateau confirmé.` : ` Tendance récente : ${trendTxt} — si la perte continue, vous pouvez aussi rester en Base 7 j de plus.`)
-      : " Vérifiez la moyenne glissante sur 14 j avant d'ajuster.";
+      : " Vérifiez la tendance lissée sur 14 j avant d'ajuster.";
     suggestion = {
       nextPhase: "plateau1",
       title: `Cap des ${weeks} sem. en phase Base`,
@@ -483,7 +564,7 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   return {
     bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
     deficit: avgDeficit, deficitTrain: trainDeficitEff, deficitOff: offDeficitEff,
-    kcalAvg, baseKcalAvg, calcKcal, phase,
+    kcalAvg, kcalTrain, kcalOff, baseKcalAvg, calcKcal, phase,
     p, l, g: gAvg, pPct, lPct, gPct,
     trainDays: prof.trainDays, offDays,
     avg, train, off

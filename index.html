@@ -276,7 +276,7 @@
 
         <div class="card">
           <h2>Stratégie de progression métabolique (12–16 semaines)</h2>
-          <p class="muted" style="margin-top:0;">Sélectionnez la phase active pour adapter vos cibles, la liste de courses et les quantités du batch cooking (protéines &amp; légumes maintenus à 100 %). Ajustements sur moyenne glissante de 14 jours.</p>
+          <p class="muted" style="margin-top:0;">Sélectionnez la phase active pour adapter vos cibles, la liste de courses et les quantités du batch cooking (protéines &amp; légumes maintenus à 100 %). Ajustements sur tendance lissée (EWMA) sur 14 jours.</p>
           <div class="pill-row" id="metaPhasePills" role="group" aria-label="Phase métabolique active"></div>
           <div class="log-head-row" style="margin-bottom:10px;">
             <p class="muted nums" id="phaseTimelineTxt" style="margin:0;">Configurez votre profil pour activer le suivi temporel des phases.</p>
@@ -496,12 +496,18 @@
         <div class="card">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
             <h2 style="margin:0;">Évolution</h2>
-            <div class="pill-row" id="chartMetricPills" role="group" aria-label="Courbes affichées" style="margin:0;">
-              <button class="pill active" data-metric="weight" type="button"><span class="pill-dot" style="background:var(--accent)"></span>Poids (kg)</button>
-              <button class="pill" data-metric="fat" type="button"><span class="pill-dot" style="background:var(--fat)"></span>MG (%)</button>
-              <button class="pill" data-metric="muscle" type="button"><span class="pill-dot" style="background:var(--protein)"></span>Muscle (%)</button>
-              <button class="pill" data-metric="lean" type="button"><span class="pill-dot" style="background:var(--carb)"></span>Masse maigre (kg)</button>
+            <div class="pill-row" id="weightRangePills" role="group" aria-label="Filtre de période du graphique d'évolution" style="margin:0;">
+              <button class="pill" data-weight-range="7d" type="button" aria-pressed="false">7 j</button>
+              <button class="pill" data-weight-range="14d" type="button" aria-pressed="false">14 j</button>
+              <button class="pill" data-weight-range="30d" type="button" aria-pressed="false">30 j</button>
+              <button class="pill active" data-weight-range="all" type="button" aria-pressed="true">Tout</button>
             </div>
+          </div>
+          <div class="pill-row" id="chartMetricPills" role="group" aria-label="Courbes affichées" style="margin-bottom:12px;">
+            <button class="pill active" data-metric="weight" type="button"><span class="pill-dot" style="background:var(--accent)"></span>Poids (kg)</button>
+            <button class="pill" data-metric="fat" type="button"><span class="pill-dot" style="background:var(--fat)"></span>MG (%)</button>
+            <button class="pill" data-metric="muscle" type="button"><span class="pill-dot" style="background:var(--protein)"></span>Muscle (%)</button>
+            <button class="pill" data-metric="lean" type="button"><span class="pill-dot" style="background:var(--carb)"></span>Masse maigre (kg)</button>
           </div>
           <div class="cal-period-stats" id="measureSummaryGrid" style="margin-top:0;margin-bottom:12px;"></div>
           <div class="chart-legend" id="chartLegend" aria-live="polite"></div>
