@@ -1,3 +1,5 @@
+import { MAX_BACKUP_BYTES, getUtf8ByteLength } from "./storage.js";
+
 const GIST_FILENAME = "suivi_poids_encrypted.json";
 const DEFAULT_ITERATIONS = 150000;
 
@@ -86,8 +88,16 @@ export async function decryptBackupPayload(encryptedObj, passphrase) {
   }
   const cryptoApi = getCrypto();
   const key = await deriveAesKey(pass, salt, iterations, ["decrypt"]);
+  let plainBuf;
   try {
-    const plainBuf = await cryptoApi.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    plainBuf = await cryptoApi.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  } catch (_) {
+    throw new Error("Mot de passe incorrect ou sauvegarde chiffrée corrompue.");
+  }
+  if (plainBuf.byteLength > MAX_BACKUP_BYTES) {
+    throw new Error("Sauvegarde chiffrée trop volumineuse (max 2 Mo).");
+  }
+  try {
     const jsonText = new TextDecoder().decode(plainBuf);
     return JSON.parse(jsonText);
   } catch (_) {
@@ -183,6 +193,9 @@ export async function pullEncryptedGist({ token, gistId, passphrase }) {
     const rawRes = await fetchWithTimeout(file.raw_url);
     if (!rawRes.ok) throw new Error("Impossible de télécharger le contenu complet du Gist.");
     contentText = await rawRes.text();
+  }
+  if (getUtf8ByteLength(contentText) > Math.ceil(MAX_BACKUP_BYTES * 1.5)) {
+    throw new Error("Sauvegarde Gist trop volumineuse (max 2 Mo).");
   }
   let envelope;
   try {

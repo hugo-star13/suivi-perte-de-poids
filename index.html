@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; connect-src 'self' https://world.openfoodfacts.org https://search.openfoodfacts.org https://api.github.com https://gist.githubusercontent.com"
+  />
   <title>Suivi Perte de Poids — Plan &amp; Macros</title>
   <meta name="theme-color" content="#0f766e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -51,6 +55,22 @@
     </header>
 
     <main>
+      <div class="banner danger hidden" id="storageErrorBanner" role="alert">
+        <p id="storageErrorTxt"><strong>Enregistrement local impossible :</strong> vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.</p>
+        <div class="pill-row" style="margin:0;">
+          <button class="action" id="storageErrorExportBtn" type="button">⬇ Exporter en JSON</button>
+        </div>
+      </div>
+
+      <div class="banner warn hidden" id="quarantineRecoveryBanner" role="alert">
+        <p id="quarantineRecoveryTxt"><strong>Données locales endommagées détectées :</strong> la sauvegarde automatique est mise en pause sur les éléments concernés afin de préserver vos données brutes.</p>
+        <div class="pill-row" style="margin:0;">
+          <button class="action" id="quarantineRestoreIdbBtn" type="button">↺ Restaurer (miroir local)</button>
+          <button class="secondary" id="quarantineExportRawBtn" type="button">⬇ Exporter les données brutes</button>
+          <button class="danger" id="quarantineClearBtn" type="button">Repartir à zéro</button>
+        </div>
+      </div>
+
       <section class="tab active" id="tab-dash">
         <div class="banner" id="setupBanner">
           <p>Aucun profil chargé. Restaurez une sauvegarde <strong>.json</strong> ou renseignez vos mensurations dans le Calculateur.</p>
@@ -219,7 +239,7 @@
             <input id="pUseKatch" type="checkbox" />
             <span>Utiliser Katch-McArdle si la masse maigre (kg) ou la masse grasse (%) est renseignée</span>
           </label>
-          <p class="error-text hidden" id="profileFormError"></p>
+          <p class="error-text hidden" id="profileFormError" role="alert" aria-atomic="true"></p>
 
           <div class="pill-row" style="margin-top:14px;margin-bottom:0;">
             <button class="action" id="saveProfileBtn" type="button">Enregistrer &amp; appliquer ce profil</button>
@@ -255,7 +275,7 @@
           <div class="grid-2">
             <div>
               <h3>Répartition de base (Jour moyen)</h3>
-              <div class="table-wrap">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de répartition des macronutriments (jour moyen)">
                 <table>
                   <thead><tr><th>Macronutriment</th><th>Grammes / j</th><th>Équiv. kcal</th><th>Part</th></tr></thead>
                   <tbody id="macroSplitBody"></tbody>
@@ -264,7 +284,7 @@
             </div>
             <div>
               <h3>Adaptation cyclique (Training vs Off)</h3>
-              <div class="table-wrap">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau d'adaptation cyclique Training et Off">
                 <table>
                   <thead><tr><th>Journée</th><th>Déficit</th><th>Cible</th><th>P</th><th>L</th><th>G</th></tr></thead>
                   <tbody id="cyclicSplitBody"></tbody>
@@ -276,7 +296,7 @@
 
         <div class="card">
           <h2>Stratégie de progression métabolique (12–16 semaines)</h2>
-          <p class="muted" style="margin-top:0;">Sélectionnez la phase active pour adapter vos cibles, la liste de courses et les quantités du batch cooking (protéines &amp; légumes maintenus à 100 %). Ajustements sur moyenne glissante de 14 jours.</p>
+          <p class="muted" style="margin-top:0;">Sélectionnez la phase active pour adapter vos cibles, la liste de courses et les quantités du batch cooking (protéines &amp; légumes maintenus à 100 %). Ajustements sur tendance lissée (EWMA) sur 14 jours.</p>
           <div class="pill-row" id="metaPhasePills" role="group" aria-label="Phase métabolique active"></div>
           <div class="log-head-row" style="margin-bottom:10px;">
             <p class="muted nums" id="phaseTimelineTxt" style="margin:0;">Configurez votre profil pour activer le suivi temporel des phases.</p>
@@ -289,7 +309,7 @@
             <p id="metaPhaseSuggestionTxt"></p>
             <button class="action" id="metaApplyPhaseBtn" type="button">Appliquer</button>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de la stratégie de progression métabolique">
             <table>
               <thead><tr><th>Phase</th><th>Apports</th><th>Déclencheur</th><th>Priorité</th></tr></thead>
               <tbody id="metaPlanBody"></tbody>
@@ -312,7 +332,7 @@
         </div>
         <div class="card">
           <h3>Export JSON liste de courses (pour Google Keep Notes)</h3>
-          <details class="recipe-inline" id="readableCoursesDetails" style="margin-bottom:12px;border:1px solid var(--border);border-radius:10px;">
+          <details class="recipe-inline" id="readableCoursesDetails" style="margin-bottom:12px;border:1px solid var(--border-control);border-radius:10px;">
             <summary>
               <span>Liste de courses lisible hors ligne (par rayon / bloc)</span>
               <span class="recipe-chev" aria-hidden="true">▸</span>
@@ -346,9 +366,14 @@
         <div class="card">
           <div class="log-head-row">
             <h2 style="margin:0;">Journal du jour &amp; Ajout rapide (repas de la semaine)</h2>
-            <div class="log-date-field">
-              <label for="logDate">Date</label>
-              <input id="logDate" type="date" aria-label="Date du journal" />
+            <div class="log-date-controls">
+              <div class="log-date-field">
+                <label for="logDate">Date</label>
+                <button class="secondary icon-nav-btn" id="logDatePrevBtn" type="button" aria-label="Jour précédent" title="Jour précédent">◀</button>
+                <input id="logDate" type="date" aria-label="Date du journal" />
+                <button class="secondary icon-nav-btn" id="logDateNextBtn" type="button" aria-label="Jour suivant" title="Jour suivant">▶</button>
+              </div>
+              <button class="secondary" id="copyYesterdayBtn" type="button">Copier hier</button>
             </div>
           </div>
           <p class="muted" style="margin:0 0 10px;">
@@ -376,7 +401,7 @@
             <div class="muted nums" id="kcalSummary">0 / — kcal · 0 g P</div>
             <div class="bar"><span id="kcalBar" style="width:0%"></span></div>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:12px;" tabindex="0" role="region" aria-label="Tableau des repas enregistrés du jour">
             <table>
               <thead><tr><th>Repas</th><th>Kcal</th><th>P / L / G</th><th></th></tr></thead>
               <tbody id="mealList"></tbody>
@@ -402,7 +427,7 @@
           <p class="muted" id="foodSearchStatus" aria-live="polite" style="margin:10px 0 0;">Saisissez un aliment ou scannez un code-barres (quota Open Food Facts : 10 recherches/min).</p>
           <div class="off-results" id="foodSearchResults"></div>
 
-          <div class="saved-foods-box" id="savedFoodsSection">
+          <div class="saved-foods-box">
             <div class="saved-foods-head">
               <strong style="font-size:0.84rem;">Favoris &amp; récents hors ligne</strong>
               <span class="muted" style="font-size:0.76rem;">1 clic, sans réseau</span>
@@ -410,7 +435,7 @@
             <div id="savedFoodsWrap"></div>
           </div>
 
-          <details class="recipe-inline" id="manualExtraDetails" style="margin-top:14px;border:1px solid var(--border);border-radius:10px;">
+          <details class="recipe-inline" id="manualExtraDetails" style="margin-top:14px;border:1px solid var(--border-control);border-radius:10px;">
             <summary>
               <span>Saisie manuelle hors repas (hors ligne)</span>
               <span class="recipe-chev" aria-hidden="true">▸</span>
@@ -437,6 +462,16 @@
                   <label for="mealG">Glucides (g, opt.)</label>
                   <input id="mealG" type="number" min="0" max="1500" step="0.1" placeholder="Ex. 40" />
                 </div>
+                <div class="field">
+                  <label for="mealSlot">Créneau repas (opt.)</label>
+                  <select id="mealSlot">
+                    <option value="">Non classé</option>
+                    <option value="petit_dej">Petit-déjeuner</option>
+                    <option value="dejeuner">Déjeuner</option>
+                    <option value="diner">Dîner</option>
+                    <option value="collation">Collation</option>
+                  </select>
+                </div>
                 <button class="secondary" id="addMealBtn" type="button">+ Ajouter (hors repas)</button>
               </div>
             </div>
@@ -457,8 +492,30 @@
           <div class="cal-period-stats" id="calPeriodStats"></div>
           <div class="chart-legend" id="calorieChartLegend" aria-live="polite" style="margin-top:14px;"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du rapport calorique">
-            <svg id="calorieChart" viewBox="0 0 640 230" role="img" aria-label="Rapport graphique des apports caloriques"></svg>
+            <svg id="calorieChart" viewBox="0 0 640 230" role="img" aria-label="Rapport graphique des apports caloriques" aria-describedby="calorieChartTableDetails"></svg>
           </div>
+          <details class="recipe-inline" id="calorieChartTableDetails" style="margin-top:12px;border:1px solid var(--border-control);border-radius:10px;">
+            <summary>
+              <span>Tableau des données caloriques</span>
+              <span class="recipe-chev" aria-hidden="true">▸</span>
+            </summary>
+            <div class="recipe-body" style="padding-top:10px;">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau des apports caloriques">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Date</th>
+                      <th scope="col">Plan (kcal)</th>
+                      <th scope="col">Hors repas (kcal)</th>
+                      <th scope="col">Total (kcal)</th>
+                      <th scope="col">Moy. mobile 7 j</th>
+                    </tr>
+                  </thead>
+                  <tbody id="calorieChartTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -496,22 +553,29 @@
         <div class="card">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
             <h2 style="margin:0;">Évolution</h2>
-            <div class="pill-row" id="chartMetricPills" role="group" aria-label="Courbes affichées" style="margin:0;">
-              <button class="pill active" data-metric="weight" type="button"><span class="pill-dot" style="background:var(--accent)"></span>Poids (kg)</button>
-              <button class="pill" data-metric="fat" type="button"><span class="pill-dot" style="background:var(--fat)"></span>MG (%)</button>
-              <button class="pill" data-metric="muscle" type="button"><span class="pill-dot" style="background:var(--protein)"></span>Muscle (%)</button>
-              <button class="pill" data-metric="lean" type="button"><span class="pill-dot" style="background:var(--carb)"></span>Masse maigre (kg)</button>
+            <div class="pill-row" id="weightRangePills" role="group" aria-label="Filtre de période du graphique d'évolution" style="margin:0;">
+              <button class="pill" data-weight-range="7d" type="button" aria-pressed="false">7 j</button>
+              <button class="pill" data-weight-range="14d" type="button" aria-pressed="false">14 j</button>
+              <button class="pill" data-weight-range="30d" type="button" aria-pressed="false">30 j</button>
+              <button class="pill active" data-weight-range="all" type="button" aria-pressed="true">Tout</button>
             </div>
+          </div>
+          <div class="pill-row" id="chartMetricPills" role="group" aria-label="Courbes affichées" style="margin-bottom:12px;">
+            <button class="pill active" data-metric="weight" type="button"><span class="pill-dot" style="background:var(--accent)"></span>Poids (kg)</button>
+            <button class="pill" data-metric="fat" type="button"><span class="pill-dot" style="background:var(--fat)"></span>MG (%)</button>
+            <button class="pill" data-metric="muscle" type="button"><span class="pill-dot" style="background:var(--protein)"></span>Muscle (%)</button>
+            <button class="pill" data-metric="lean" type="button"><span class="pill-dot" style="background:var(--carb)"></span>Masse maigre (kg)</button>
           </div>
           <div class="cal-period-stats" id="measureSummaryGrid" style="margin-top:0;margin-bottom:12px;"></div>
           <div class="chart-legend" id="chartLegend" aria-live="polite"></div>
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du graphique d'évolution">
-            <svg id="weightChart" viewBox="0 0 640 230" role="img" aria-label="Graphique d'évolution des mesures"></svg>
+            <svg id="weightChart" viewBox="0 0 640 230" role="img" aria-label="Graphique d'évolution des mesures" aria-describedby="weightChartSummary measureTable"></svg>
           </div>
+          <p class="sr-only" id="weightChartSummary"></p>
         </div>
         <div class="card">
           <h3>Historique des pesées</h3>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de l'historique des pesées">
             <table>
               <thead><tr><th>Date</th><th>Poids</th><th>MG %</th><th>Muscle %</th><th>Maigre (kg)</th><th>Eau %</th><th></th></tr></thead>
               <tbody id="measureTable"></tbody>
@@ -538,7 +602,7 @@
         </div>
 
         <div class="card">
-          <details class="recipe-inline" id="gistSyncDetails" style="border:1px solid var(--border);border-radius:10px;">
+          <details class="recipe-inline" style="border:1px solid var(--border-control);border-radius:10px;">
             <summary>
               <span>Synchronisation cloud chiffrée optionnelle (GitHub Gist privé)</span>
               <span class="recipe-chev" aria-hidden="true">▸</span>

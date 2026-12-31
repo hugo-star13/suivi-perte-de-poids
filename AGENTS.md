@@ -24,17 +24,17 @@ Static PWA (`index.html`, `styles.css`, `sw.js`, `manifest.webmanifest`, and nat
 
 ## Verification Commands
 
-Run all checks before opening or updating a pull request (matches `.github/workflows/ci.yml`):
+Run all three check suites locally before opening or updating a pull request. Each suite mirrors an independent job (`static`, `unit`, `e2e`) in `.github/workflows/ci.yml`:
 
-- Static, manifest/icon, ES module graph, recipe, security, and privacy checks (`tests/verify.py`):
+- Static, manifest/icon, ES module graph, recipe, security, and privacy checks (`static` — `tests/verify.py`):
   ```bash
   npm run test:verify
   ```
-- Node ES module unit tests (`tests/logic.test.mjs`):
+- Node ES module unit tests (`unit` — `tests/logic.test.mjs`, `tests/sw.test.mjs`):
   ```bash
   npm test
   ```
-- Playwright E2E tests on Desktop (1280×800) and Mobile (360×800) (`tests/e2e.spec.mjs`):
+- Playwright E2E tests on Desktop (1280×800) and Mobile (360×800) (`e2e` — `tests/e2e.spec.mjs`):
   ```bash
   npm run test:e2e
   ```

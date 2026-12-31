@@ -6,12 +6,15 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  verify:
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,22 +26,38 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements-dev.txt
 
+      - name: Install Python dependencies
+        run: pip install --quiet -r requirements-dev.txt
+
+      - name: Run static/privacy/recipe checks
+        run: python tests/verify.py
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run ES module unit tests
+        run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "npm"
 
-      - name: Install Python dependencies
-        run: pip install --quiet -r requirements-dev.txt
-
       - name: Install Node dependencies
         run: npm ci
-
-      - name: Run static/privacy/recipe checks
-        run: npm run test:verify
-
-      - name: Run ES module unit tests
-        run: npm test
 
       - name: Cache Playwright browsers
         id: playwright-cache

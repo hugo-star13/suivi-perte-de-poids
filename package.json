@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs",
+    "test": "node --test tests/logic.test.mjs tests/sw.test.mjs",
     "test:verify": "python tests/verify.py",
     "test:e2e": "node tests/e2e.spec.mjs",
     "test:all": "npm run test:verify && npm test && npm run test:e2e"

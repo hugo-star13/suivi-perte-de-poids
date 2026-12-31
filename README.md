@@ -21,7 +21,7 @@ Application web autonome (HTML / CSS / ES Modules natifs, sans bundler ni serveu
 - [sw.js](sw.js) : Service Worker (`suivi-poids-v1`) mettant l'app en cache pour un usage hors ligne.
 - `js/` : `utils.js`, `calculator.js`, `recipes.js`, `off.js`, `storage.js`, `charts.js`, `scanner.js`, `sync.js`, `demo.js`, `app.js`.
 - `assets/` : logo vectoriel `icon.svg` + icônes PNG `180`, `192`, `512` et `maskable-512`.
-- `tests/` & `.github/workflows/ci.yml` : vérifications statiques/confidentialité (`tests/verify.py`), tests unitaires Node (`tests/logic.test.mjs`) et tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).
+- `tests/` & `.github/workflows/ci.yml` : vérifications statiques/confidentialité (`tests/verify.py`), tests unitaires Node (`tests/logic.test.mjs`, `tests/sw.test.mjs`) et tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).
 
 ## Aperçu local & Tests
 
@@ -44,7 +44,7 @@ npx playwright install --with-deps chromium
 Scripts disponibles :
 
 - `npm run test:verify` : vérifications statiques, recettes et confidentialité (`tests/verify.py`).
-- `npm test` : tests unitaires ES modules (`tests/logic.test.mjs`).
+- `npm test` : tests unitaires ES modules (`tests/logic.test.mjs`, `tests/sw.test.mjs`).
 - `npm run test:e2e` : tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).
 - `npm run test:all` : exécute les trois suites à la suite.
 
