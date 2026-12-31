@@ -42,25 +42,6 @@ export const SYNC_STORAGE_KEYS = new Set([
   STORAGE_KEYS.demoMode
 ]);
 
-const WIPE_STORAGE_KEYS = [
-  STORAGE_KEYS.profile,
-  STORAGE_KEYS.dayType,
-  STORAGE_KEYS.metaPhase,
-  STORAGE_KEYS.phaseStartedAt,
-  STORAGE_KEYS.phaseSuggestDismissed,
-  STORAGE_KEYS.rotation,
-  STORAGE_KEYS.meals,
-  STORAGE_KEYS.measures,
-  STORAGE_KEYS.checkedSteps,
-  STORAGE_KEYS.savedFoods,
-  STORAGE_KEYS.lastBackup,
-  STORAGE_KEYS.theme,
-  STORAGE_KEYS.demoMode,
-  STORAGE_KEYS.backupRemindDismissedAt,
-  STORAGE_KEYS.gistToken,
-  STORAGE_KEYS.gistId
-];
-
 const IDB_NAME = "suivi_poids_db";
 const IDB_STORE = "kv";
 const IDB_KEY = "snapshot_v1";
@@ -103,7 +84,7 @@ export function safeStorageRemove(key) {
 }
 
 export function getAllWipeKeys() {
-  return [...WIPE_STORAGE_KEYS];
+  return Object.values(STORAGE_KEYS);
 }
 
 export function loadInitialProfile() {
@@ -177,7 +158,7 @@ export function loadDemoModeFlag() {
   return safeStorageGet(STORAGE_KEYS.demoMode) === "1";
 }
 
-export function persistAllState(state) {
+function writeCoreStateToStorage(state, { removeEmptyLastBackup = false } = {}) {
   safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(state.profile));
   safeStorageSet(STORAGE_KEYS.dayType, state.dayType);
   safeStorageSet(STORAGE_KEYS.metaPhase, state.metaPhase);
@@ -191,15 +172,19 @@ export function persistAllState(state) {
   safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(state.measures));
   safeStorageSet(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
   safeStorageSet(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
+  if (state.lastBackupIso) {
+    safeStorageSet(STORAGE_KEYS.lastBackup, state.lastBackupIso);
+  } else if (removeEmptyLastBackup) {
+    safeStorageRemove(STORAGE_KEYS.lastBackup);
+  }
+}
+
+export function persistAllState(state) {
+  writeCoreStateToStorage(state, { removeEmptyLastBackup: true });
   if (state.isDemoMode) {
     safeStorageSet(STORAGE_KEYS.demoMode, "1");
   } else {
     safeStorageRemove(STORAGE_KEYS.demoMode);
-  }
-  if (state.lastBackupIso) {
-    safeStorageSet(STORAGE_KEYS.lastBackup, state.lastBackupIso);
-  } else {
-    safeStorageRemove(STORAGE_KEYS.lastBackup);
   }
   // Never store tokens or passphrases in IndexedDB backup mirror
   if (!state.isDemoMode) {
@@ -309,17 +294,10 @@ export async function hydrateFromIdbIfEmpty() {
     if (!isLocalStateEmpty()) {
       return false;
     }
-    safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(valid.profile));
-    safeStorageSet(STORAGE_KEYS.dayType, valid.dayType);
-    safeStorageSet(STORAGE_KEYS.metaPhase, valid.metaPhase);
-    if (valid.phaseStartedAt) safeStorageSet(STORAGE_KEYS.phaseStartedAt, valid.phaseStartedAt);
-    else safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
-    safeStorageSet(STORAGE_KEYS.rotation, String(valid.rotationIdx));
-    safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(valid.meals));
-    safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(valid.measures));
-    safeStorageSet(STORAGE_KEYS.checkedSteps, JSON.stringify(valid.checkedSteps));
-    safeStorageSet(STORAGE_KEYS.savedFoods, JSON.stringify(valid.savedFoods));
-    if (snap.lastBackupIso) safeStorageSet(STORAGE_KEYS.lastBackup, snap.lastBackupIso);
+    writeCoreStateToStorage({
+      ...valid,
+      lastBackupIso: snap.lastBackupIso || ""
+    }, { removeEmptyLastBackup: false });
     return true;
   } catch (_) {
     return false;

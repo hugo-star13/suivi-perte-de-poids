@@ -27,6 +27,10 @@ import {
   MAX_SAVED_FOODS
 } from "../js/off.js";
 import {
+  STORAGE_KEYS,
+  getAllWipeKeys,
+  persistAllState,
+  hydrateFromIdbIfEmpty,
   buildBackupObject,
   validateBackupObject,
   shouldRemindBackup
@@ -454,5 +458,240 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     assert.equal(pulled.data.measures.length, backup.data.measures.length);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+function createMockLocalStorage(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  const ops = [];
+  return {
+    store,
+    ops,
+    api: {
+      getItem(key) {
+        return store.has(key) ? store.get(key) : null;
+      },
+      setItem(key, value) {
+        const strVal = String(value);
+        ops.push({ type: "set", key, value: strVal });
+        store.set(key, strVal);
+      },
+      removeItem(key) {
+        ops.push({ type: "remove", key });
+        store.delete(key);
+      }
+    }
+  };
+}
+
+function createMockIndexedDB({ initialSnapshot = null, onBeforeGetResolve = null } = {}) {
+  const kv = new Map();
+  if (initialSnapshot !== null) kv.set("snapshot_v1", initialSnapshot);
+  const puts = [];
+  const api = {
+    open() {
+      const req = { result: null, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      const db = {
+        objectStoreNames: { contains: () => true },
+        createObjectStore() {},
+        close() {},
+        transaction() {
+          const tx = {
+            oncomplete: null,
+            onerror: null,
+            error: null,
+            objectStore() {
+              return {
+                put(value, key) {
+                  puts.push({ key, value });
+                  kv.set(key, value);
+                  queueMicrotask(() => {
+                    if (typeof tx.oncomplete === "function") tx.oncomplete();
+                  });
+                },
+                get(key) {
+                  const getReq = { result: undefined, error: null, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    if (typeof onBeforeGetResolve === "function") onBeforeGetResolve();
+                    getReq.result = kv.has(key) ? kv.get(key) : undefined;
+                    if (typeof getReq.onsuccess === "function") getReq.onsuccess();
+                  });
+                  return getReq;
+                }
+              };
+            }
+          };
+          return tx;
+        }
+      };
+      queueMicrotask(() => {
+        req.result = db;
+        if (typeof req.onsuccess === "function") req.onsuccess();
+      });
+      return req;
+    }
+  };
+  return { kv, puts, api };
+}
+
+test("getAllWipeKeys derives a fresh copy of all STORAGE_KEYS values in order", () => {
+  const keys = getAllWipeKeys();
+  assert.deepEqual(keys, Object.values(STORAGE_KEYS));
+  assert.equal(keys.length, 16);
+  keys.push("extra_key");
+  assert.deepEqual(getAllWipeKeys(), Object.values(STORAGE_KEYS));
+});
+
+test("persistAllState writes and removes expected keys and mirrors non-demo state to IDB", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  const ls = createMockLocalStorage();
+  const idb = createMockIndexedDB();
+  globalThis.localStorage = ls.api;
+  globalThis.indexedDB = idb.api;
+
+  try {
+    const baseState = {
+      profile: { ...DEFAULT_PROFILE, configured: true, age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 76 },
+      dayType: "train",
+      metaPhase: "plateau1",
+      phaseStartedAt: "2026-12-01",
+      rotationIdx: 2,
+      meals: [{ id: "ml_1", date: "2026-12-01", name: "Déjeuner", kcal: 600, p: 45, l: 15, g: 65, source: "plan" }],
+      measures: [{ id: "m_1", date: "2026-12-01", weight: 82, fat: 20, muscle: 42, lean: 65.6, water: 58 }],
+      checkedSteps: { lot1_s1: true },
+      savedFoods: [{ code: "123", name: "Yaourt", brand: "", kcal100: 60, prot100: 5, fat100: 1, carb100: 6 }],
+      isDemoMode: false,
+      lastBackupIso: "2026-12-01T10:00:00Z"
+    };
+
+    persistAllState(baseState);
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    assert.equal(ls.store.get(STORAGE_KEYS.profile), JSON.stringify(baseState.profile));
+    assert.equal(ls.store.get(STORAGE_KEYS.dayType), "train");
+    assert.equal(ls.store.get(STORAGE_KEYS.metaPhase), "plateau1");
+    assert.equal(ls.store.get(STORAGE_KEYS.phaseStartedAt), "2026-12-01");
+    assert.equal(ls.store.get(STORAGE_KEYS.rotation), "2");
+    assert.equal(ls.store.get(STORAGE_KEYS.meals), JSON.stringify(baseState.meals));
+    assert.equal(ls.store.get(STORAGE_KEYS.measures), JSON.stringify(baseState.measures));
+    assert.equal(ls.store.get(STORAGE_KEYS.checkedSteps), JSON.stringify(baseState.checkedSteps));
+    assert.equal(ls.store.get(STORAGE_KEYS.savedFoods), JSON.stringify(baseState.savedFoods));
+    assert.equal(ls.store.get(STORAGE_KEYS.lastBackup), "2026-12-01T10:00:00Z");
+    assert.equal(ls.store.has(STORAGE_KEYS.demoMode), false);
+    assert.equal(idb.puts.length, 1);
+    assert.equal("gistToken" in idb.puts[0].value, false);
+
+    // Demo mode with invalid phaseStartedAt and empty lastBackupIso removes both and skips IDB sync
+    ls.ops.length = 0;
+    persistAllState({
+      ...baseState,
+      phaseStartedAt: "2026-02-30",
+      lastBackupIso: "",
+      isDemoMode: true
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    assert.equal(ls.store.has(STORAGE_KEYS.phaseStartedAt), false);
+    assert.equal(ls.store.has(STORAGE_KEYS.lastBackup), false);
+    assert.equal(ls.store.get(STORAGE_KEYS.demoMode), "1");
+    assert.equal(idb.puts.length, 1);
+    assert.deepEqual(
+      ls.ops.filter(o => o.type === "remove").map(o => o.key),
+      [STORAGE_KEYS.phaseStartedAt, STORAGE_KEYS.lastBackup]
+    );
+  } finally {
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
+  }
+});
+
+test("hydrateFromIdbIfEmpty restores 10 core keys, preserves empty lastBackup, skips demoMode/IDB, and guards startup race", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+
+  try {
+    const demoSnap = createDemoSnapshot("2026-12-01");
+    const snapWithBackup = {
+      profile: demoSnap.profile,
+      dayType: "off",
+      metaPhase: "plateau1",
+      phaseStartedAt: "2026-12-01",
+      rotationIdx: 3,
+      meals: demoSnap.meals.slice(0, 2),
+      measures: demoSnap.measures.slice(0, 2),
+      checkedSteps: { s1: true },
+      savedFoods: demoSnap.savedFoods.slice(0, 1),
+      lastBackupIso: "2026-12-01T12:00:00Z"
+    };
+
+    // 1. Hydrate with valid phaseStartedAt and lastBackupIso
+    const ls1 = createMockLocalStorage();
+    const idb1 = createMockIndexedDB({ initialSnapshot: snapWithBackup });
+    globalThis.localStorage = ls1.api;
+    globalThis.indexedDB = idb1.api;
+
+    const hydrated1 = await hydrateFromIdbIfEmpty();
+    assert.equal(hydrated1, true);
+    assert.equal(ls1.store.get(STORAGE_KEYS.dayType), "off");
+    assert.equal(ls1.store.get(STORAGE_KEYS.metaPhase), "plateau1");
+    assert.equal(ls1.store.get(STORAGE_KEYS.phaseStartedAt), "2026-12-01");
+    assert.equal(ls1.store.get(STORAGE_KEYS.rotation), "3");
+    assert.equal(ls1.store.get(STORAGE_KEYS.lastBackup), "2026-12-01T12:00:00Z");
+    assert.equal(ls1.store.has(STORAGE_KEYS.demoMode), false);
+    assert.equal(idb1.puts.length, 0);
+    assert.deepEqual(
+      ls1.ops.map(o => o.key),
+      [
+        STORAGE_KEYS.profile,
+        STORAGE_KEYS.dayType,
+        STORAGE_KEYS.metaPhase,
+        STORAGE_KEYS.phaseStartedAt,
+        STORAGE_KEYS.rotation,
+        STORAGE_KEYS.meals,
+        STORAGE_KEYS.measures,
+        STORAGE_KEYS.checkedSteps,
+        STORAGE_KEYS.savedFoods,
+        STORAGE_KEYS.lastBackup
+      ]
+    );
+
+    // 2. Hydrate with empty phaseStartedAt and empty lastBackupIso: removes phaseStartedAt, does NOT remove lastBackup
+    const ls2 = createMockLocalStorage({
+      [STORAGE_KEYS.phaseStartedAt]: "2026-11-15",
+      [STORAGE_KEYS.lastBackup]: "2026-11-20T00:00:00Z"
+    });
+    const idb2 = createMockIndexedDB({
+      initialSnapshot: { ...snapWithBackup, phaseStartedAt: "", lastBackupIso: "" }
+    });
+    globalThis.localStorage = ls2.api;
+    globalThis.indexedDB = idb2.api;
+
+    const hydrated2 = await hydrateFromIdbIfEmpty();
+    assert.equal(hydrated2, true);
+    assert.equal(ls2.store.has(STORAGE_KEYS.phaseStartedAt), false);
+    assert.equal(ls2.store.get(STORAGE_KEYS.lastBackup), "2026-11-20T00:00:00Z");
+    assert.equal(ls2.ops.some(o => o.type === "remove" && o.key === STORAGE_KEYS.lastBackup), false);
+    assert.equal(ls2.store.has(STORAGE_KEYS.demoMode), false);
+    assert.equal(idb2.puts.length, 0);
+
+    // 3. Startup race guard: localStorage becomes non-empty while IDB read is in flight
+    const ls3 = createMockLocalStorage();
+    const idb3 = createMockIndexedDB({
+      initialSnapshot: snapWithBackup,
+      onBeforeGetResolve: () => {
+        ls3.store.set(STORAGE_KEYS.dayType, "train");
+      }
+    });
+    globalThis.localStorage = ls3.api;
+    globalThis.indexedDB = idb3.api;
+
+    const hydrated3 = await hydrateFromIdbIfEmpty();
+    assert.equal(hydrated3, false);
+    assert.equal(ls3.store.get(STORAGE_KEYS.dayType), "train");
+    assert.equal(ls3.ops.length, 0);
+  } finally {
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
   }
 });
