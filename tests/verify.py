@@ -136,11 +136,95 @@ assert "foodSearchGrams" not in html
 assert 'id="copyJsonBtn"' in html
 assert "Copier la liste" not in html
 
+def parse_css_vars(block: str) -> dict[str, str]:
+    return {
+        name.strip(): val.strip()
+        for name, val in re.findall(r"(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);", block)
+    }
+
+
+def extract_media_block(css_text: str, media_query: str) -> str:
+    m = re.search(rf"@media\s*\(\s*{re.escape(media_query)}\s*\)\s*\{{", css_text)
+    assert m, f"@media ({media_query}) block not found in styles.css"
+    depth = 1
+    i = m.end()
+    while i < len(css_text) and depth > 0:
+        if css_text[i] == "{":
+            depth += 1
+        elif css_text[i] == "}":
+            depth -= 1
+        i += 1
+    assert depth == 0, f"Unclosed @media ({media_query}) block in styles.css"
+    return css_text[m.end():i - 1]
+
+
+def relative_luminance(hex_color: str) -> float:
+    h = hex_color.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    assert len(h) == 6 and re.fullmatch(r"[0-9a-fA-F]{6}", h), f"Invalid hex color: {hex_color}"
+    r, g, b = (int(h[idx:idx + 2], 16) / 255.0 for idx in (0, 2, 4))
+
+    def linearize(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+
+
+def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    l1 = relative_luminance(fg_hex)
+    l2 = relative_luminance(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def check_css_contrast(css_text: str):
+    m_root = re.search(r"(?:^|\n):root\s*\{([^}]*)\}", css_text)
+    assert m_root, ":root block not found in styles.css"
+    light_vars = parse_css_vars(m_root.group(1))
+
+    m_dark = re.search(r'(?:^|\n)\[data-theme="dark"\]\s*\{([^}]*)\}', css_text)
+    assert m_dark, '[data-theme="dark"] block not found in styles.css'
+    dark_vars = parse_css_vars(m_dark.group(1))
+
+    media_dark_body = extract_media_block(css_text, "prefers-color-scheme: dark")
+    m_media_root = re.search(r':root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}', media_dark_body)
+    assert m_media_root, ':root:not([data-theme="light"]) block not found in @media (prefers-color-scheme: dark)'
+    media_dark_vars = parse_css_vars(m_media_root.group(1))
+
+    assert dark_vars == media_dark_vars, (
+        "Dark theme tokens diverged between [data-theme=\"dark\"] and @media (prefers-color-scheme: dark): "
+        f"{dark_vars} != {media_dark_vars}"
+    )
+
+    border_tokens = ("--border-control",)
+    border_bgs = ("--surface", "--surface-2", "--bg")
+    text_tokens = ("--text", "--muted", "--accent", "--protein", "--fat", "--carb", "--danger")
+    text_bgs = ("--surface", "--surface-2")
+
+    for theme_name, tokens in (("light", light_vars), ("dark", dark_vars)):
+        for border_tok in border_tokens:
+            for bg in border_bgs:
+                ratio = contrast_ratio(tokens[border_tok], tokens[bg])
+                assert ratio >= 3.0, (
+                    f"[{theme_name}] {border_tok} ({tokens[border_tok]}) on {bg} ({tokens[bg]}) "
+                    f"contrast {ratio:.2f}:1 < 3.0:1 (WCAG 1.4.11)"
+                )
+        for fg in text_tokens:
+            for bg in text_bgs:
+                ratio = contrast_ratio(tokens[fg], tokens[bg])
+                assert ratio >= 4.5, (
+                    f"[{theme_name}] {fg} ({tokens[fg]}) on {bg} ({tokens[bg]}) "
+                    f"contrast {ratio:.2f}:1 < 4.5:1 (WCAG 1.4.3)"
+                )
+
+
 for attr in re.findall(r'(?:href|src)="([^"]+)"', html):
     assert not attr.startswith("/"), f"Absolute path in index.html: {attr}"
     if not attr.startswith(("http", "#", "data:")):
         assert (ROOT / attr).exists(), f"Missing HTML asset: {attr}"
-print("HTML, CSS & PATHS: OK")
+check_css_contrast(css)
+print("HTML, CSS, CONTRAST & PATHS: OK")
 
 # 3. Validate JS files, delimiters, imports/exports & cycle check
 js_files = sorted((ROOT / "js").glob("*.js"))
