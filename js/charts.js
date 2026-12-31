@@ -223,14 +223,35 @@ export function renderCalorieReport({
 }) {
   const calc = computeTargets(profile, metaPhase);
   const activeTarget = calc ? (calc[dayType] || calc.avg) : null;
-  const selYmd = isValidCalendarDate(selectedDate) ? selectedDate : getTodayYmd();
-  const dayMeals = meals.filter(m => (m.date || getTodayYmd()) === selYmd);
-  const planKcal = dayMeals.filter(m => m.source === "plan").reduce((s, m) => s + m.kcal, 0);
-  const extraKcal = dayMeals.filter(m => m.source !== "plan").reduce((s, m) => s + m.kcal, 0);
+  const todayYmd = getTodayYmd();
+  const selYmd = isValidCalendarDate(selectedDate) ? selectedDate : todayYmd;
+  const byDate = new Map();
+  let planKcal = 0;
+  let extraKcal = 0;
+  let totalP = 0;
+  let totalL = 0;
+  let totalG = 0;
+  for (let i = 0; i < meals.length; i++) {
+    const m = meals[i];
+    const d = isValidCalendarDate(m.date) ? m.date : todayYmd;
+    const kcal = m.kcal;
+    let prev = byDate.get(d);
+    if (!prev) {
+      prev = { date: d, plan: 0, extra: 0, p: 0, hasLogs: true };
+      byDate.set(d, prev);
+    }
+    if (m.source === "plan") prev.plan += kcal;
+    else prev.extra += kcal;
+    prev.p += Number(m.p || 0);
+    if (d === selYmd) {
+      if (m.source === "plan") planKcal += kcal;
+      else extraKcal += kcal;
+      totalP += (m.p || 0);
+      totalL += (m.l || 0);
+      totalG += (m.g || 0);
+    }
+  }
   const totalKcal = planKcal + extraKcal;
-  const totalP = dayMeals.reduce((s, m) => s + (m.p || 0), 0);
-  const totalL = dayMeals.reduce((s, m) => s + (m.l || 0), 0);
-  const totalG = dayMeals.reduce((s, m) => s + (m.g || 0), 0);
 
   const targetKcal = activeTarget ? activeTarget.kcal : 0;
   const denom = targetKcal > 0 ? Math.max(targetKcal, totalKcal) : Math.max(1, totalKcal);
@@ -269,17 +290,7 @@ export function renderCalorieReport({
     </div>
     ${macroGridHtml}`;
 
-  const byDate = new Map();
-  meals.forEach(m => {
-    const d = isValidCalendarDate(m.date) ? m.date : getTodayYmd();
-    const prev = byDate.get(d) || { date: d, plan: 0, extra: 0, p: 0, hasLogs: true };
-    if (m.source === "plan") prev.plan += m.kcal;
-    else prev.extra += m.kcal;
-    prev.p += Number(m.p || 0);
-    prev.hasLogs = true;
-    byDate.set(d, prev);
-  });
-  const allSortedDates = Array.from(byDate.keys()).sort((a, b) => a.localeCompare(b));
+  const allSortedDates = Array.from(byDate.keys()).sort();
 
   let days = [];
   if (range === "all") {
@@ -392,6 +403,12 @@ export function renderCalorieReport({
   const labelStep = days.length > 14 ? Math.max(2, Math.ceil((days.length - 1) / 5)) : 2;
   const selIdx = days.findIndex(d => d.date === selYmd);
   const rollingPts = [];
+  const firstWinStart = addDaysYmd(days[0].date, -6);
+  let winLeft = 0;
+  while (winLeft < allSortedDates.length && allSortedDates[winLeft] < firstWinStart) {
+    winLeft++;
+  }
+  let winRight = winLeft;
 
   const bars = days.map((d, i) => {
     const cx = leftX + slotW * i + slotW / 2;
@@ -413,12 +430,20 @@ export function renderCalorieReport({
 
     if (d.hasLogs) {
       const winStart = addDaysYmd(d.date, -6);
-      const winVals = [];
-      byDate.forEach((entry, dt) => {
-        if (dt >= winStart && dt <= d.date) winVals.push(entry.plan + entry.extra);
-      });
-      const rollAvg = winVals.reduce((s, v) => s + v, 0) / Math.max(1, winVals.length);
-      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: Math.round(rollAvg), count: winVals.length });
+      while (winRight < allSortedDates.length && allSortedDates[winRight] <= d.date) {
+        winRight++;
+      }
+      while (winLeft < winRight && allSortedDates[winLeft] < winStart) {
+        winLeft++;
+      }
+      let winSum = 0;
+      for (let idx = winLeft; idx < winRight; idx++) {
+        const entry = byDate.get(allSortedDates[idx]);
+        winSum += entry.plan + entry.extra;
+      }
+      const winCount = winRight - winLeft;
+      const rollAvg = winSum / Math.max(1, winCount);
+      rollingPts.push({ cx, y: yFor(rollAvg), date: d.date, val: Math.round(rollAvg), count: winCount });
     }
 
     const showKcalLbl = d.hasLogs && (days.length <= 7 || isSel);

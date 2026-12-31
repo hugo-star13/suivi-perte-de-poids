@@ -350,8 +350,16 @@ function getSelectedLogDate() {
   return isValidCalendarDate(val) ? val : getTodayYmd();
 }
 
-function getMealsForDate(ymd) {
-  return meals.filter(m => (m.date || getTodayYmd()) === ymd);
+function collectMealsForDates(selYmd, todayYmd = getTodayYmd()) {
+  const dayMeals = [];
+  const todayMeals = selYmd === todayYmd ? dayMeals : [];
+  for (let i = 0; i < meals.length; i++) {
+    const m = meals[i];
+    const d = m.date || todayYmd;
+    if (d === selYmd) dayMeals.push(m);
+    if (selYmd !== todayYmd && d === todayYmd) todayMeals.push(m);
+  }
+  return { dayMeals, todayMeals };
 }
 
 function ensureMeasureIds() {
@@ -395,6 +403,7 @@ function loadDemoData() {
   phaseStartedAt = snap.phaseStartedAt || "";
   rotationIdx = snap.rotationIdx;
   meals = snap.meals;
+  ensureMealIds();
   measures = snap.measures;
   checkedSteps = snap.checkedSteps;
   savedFoods = snap.savedFoods;
@@ -563,17 +572,33 @@ function renderBanners(calc) {
   }
 }
 
-function renderMealsProgressOnly(activeTarget) {
-  const todayYmd = getTodayYmd();
-  const todayMeals = getMealsForDate(todayYmd);
-  const todayKcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
+function renderMealsProgressOnly(activeTarget, precomputed = null) {
+  let todayMeals;
+  let selMeals;
+  if (precomputed) {
+    todayMeals = precomputed.todayMeals;
+    selMeals = precomputed.dayMeals;
+  } else {
+    const todayYmd = getTodayYmd();
+    const selYmd = getSelectedLogDate();
+    const collected = collectMealsForDates(selYmd, todayYmd);
+    todayMeals = collected.todayMeals;
+    selMeals = collected.dayMeals;
+  }
+  let todayKcal = 0;
+  for (let i = 0; i < todayMeals.length; i++) todayKcal += todayMeals[i].kcal;
 
-  const selYmd = getSelectedLogDate();
-  const selMeals = getMealsForDate(selYmd);
-  const selKcal = selMeals.reduce((s, m) => s + m.kcal, 0);
-  const selP = selMeals.reduce((s, m) => s + (m.p || 0), 0);
-  const selL = selMeals.reduce((s, m) => s + (m.l || 0), 0);
-  const selG = selMeals.reduce((s, m) => s + (m.g || 0), 0);
+  let selKcal = 0;
+  let selP = 0;
+  let selL = 0;
+  let selG = 0;
+  for (let i = 0; i < selMeals.length; i++) {
+    const m = selMeals[i];
+    selKcal += m.kcal;
+    selP += (m.p || 0);
+    selL += (m.l || 0);
+    selG += (m.g || 0);
+  }
 
   if (!activeTarget) {
     document.getElementById("kcalSummary").textContent = `${formatInt(selKcal)} kcal · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G (profil non configuré)`;
@@ -1541,11 +1566,12 @@ function renderCalorieReport() {
 }
 
 function renderMeals() {
-  ensureMealIds();
   const calc = computeTargets(profile, metaPhase);
-  renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null);
   const selYmd = getSelectedLogDate();
-  const dayMeals = getMealsForDate(selYmd);
+  const todayYmd = getTodayYmd();
+  const collected = collectMealsForDates(selYmd, todayYmd);
+  const { dayMeals } = collected;
+  renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null, collected);
   if (!dayMeals.length) {
     document.getElementById("mealList").innerHTML =
       `<tr><td colspan="4" class="muted" style="text-align:center;padding:16px;">Aucun repas enregistré pour le ${escapeHtml(selYmd)}.</td></tr>`;
@@ -2086,6 +2112,7 @@ function applyBackupObject(obj) {
   phaseStartedAt = valid.phaseStartedAt || "";
   rotationIdx = valid.rotationIdx;
   meals = valid.meals;
+  ensureMealIds();
   measures = valid.measures;
   checkedSteps = valid.checkedSteps;
   savedFoods = valid.savedFoods;

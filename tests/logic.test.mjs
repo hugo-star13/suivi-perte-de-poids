@@ -38,6 +38,8 @@ import {
   pullEncryptedGist
 } from "../js/sync.js";
 import { createDemoSnapshot } from "../js/demo.js";
+import { renderCalorieReport } from "../js/charts.js";
+import { addDaysYmd, formatInt, getTodayYmd } from "../js/utils.js";
 
 test("computeTargets returns null when profile incomplete", () => {
   assert.equal(computeTargets(DEFAULT_PROFILE), null);
@@ -455,4 +457,247 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+function createMockCalorieDom() {
+  const classes = new Set();
+  const attrs = new Map();
+  return {
+    splitWrapEl: { innerHTML: "" },
+    statsEl: { innerHTML: "" },
+    legendEl: { innerHTML: "" },
+    svgEl: {
+      innerHTML: "",
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute: (k, v) => attrs.set(k, v),
+      getAttribute: (k) => attrs.get(k)
+    }
+  };
+}
+
+function extractRollingPointsFromSvg(svgHtml) {
+  const pts = [];
+  const re = /<circle cx="([^"]+)" cy="([^"]+)" r="3\.2" fill="var\(--carb\)"><title>(\d{4}-\d{2}-\d{2}) · Moy\. mobile 7 j : ([^<]+) kcal \((\d+) j\)<\/title><\/circle>/g;
+  let m;
+  while ((m = re.exec(svgHtml)) !== null) {
+    pts.push({
+      cx: Number(m[1]),
+      cy: Number(m[2]),
+      date: m[3],
+      valText: m[4],
+      count: Number(m[5])
+    });
+  }
+  return pts;
+}
+
+function computeReferenceRolling(meals, selectedDate, range) {
+  const todayYmd = getTodayYmd();
+  const byDate = new Map();
+  for (const m of meals) {
+    const d = (typeof m.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(m.date)) ? m.date : todayYmd;
+    const prev = byDate.get(d) || { date: d, plan: 0, extra: 0, hasLogs: true };
+    if (m.source === "plan") prev.plan += m.kcal;
+    else prev.extra += m.kcal;
+    byDate.set(d, prev);
+  }
+  const allSortedDates = Array.from(byDate.keys()).sort();
+  let visibleDates = [];
+  if (range === "all") {
+    visibleDates = allSortedDates;
+  } else {
+    const winLen = range === "7d" ? 7 : (range === "14d" ? 14 : 30);
+    for (let k = winLen - 1; k >= 0; k--) {
+      const dt = addDaysYmd(selectedDate, -k);
+      if (byDate.has(dt)) visibleDates.push(dt);
+    }
+  }
+  if (visibleDates.length < 2) return [];
+  return visibleDates.map(dt => {
+    const winStart = addDaysYmd(dt, -6);
+    const vals = [];
+    byDate.forEach((entry, k) => {
+      if (k >= winStart && k <= dt) vals.push(entry.plan + entry.extra);
+    });
+    const avg = vals.reduce((s, v) => s + v, 0) / Math.max(1, vals.length);
+    return { date: dt, valText: formatInt(Math.round(avg)), count: vals.length };
+  });
+}
+
+test("renderCalorieReport 7-day rolling average matches reference across all/30d/14d/7d, lookback dates and sparse gaps", () => {
+  // Sparse history with:
+  // - lookback cluster 1..6 days before 7d/14d/30d windows
+  // - gap longer than 7 days (e.g. 2026-01-05 -> 2026-01-25)
+  // - multiple meals per day (plan + extra)
+  const sampleDays = [
+    { date: "2026-01-01", plan: 1800, extra: 200 },
+    { date: "2026-01-03", plan: 1600, extra: 300 },
+    { date: "2026-01-05", plan: 1900, extra: 100 },
+    // 20-day gap (> 7 days)
+    { date: "2026-01-25", plan: 2100, extra: 150 },
+    { date: "2026-01-28", plan: 1700, extra: 250 },
+    // Lookback dates before 30d window ending 2026-03-10 (window starts 2026-02-09)
+    { date: "2026-02-05", plan: 1500, extra: 400 },
+    { date: "2026-02-08", plan: 2000, extra: 100 },
+    { date: "2026-02-09", plan: 1850, extra: 50 },
+    { date: "2026-02-11", plan: 1750, extra: 350 },
+    // Lookback dates before 14d window ending 2026-03-10 (window starts 2026-02-25)
+    { date: "2026-02-21", plan: 1600, extra: 200 },
+    { date: "2026-02-24", plan: 1950, extra: 150 },
+    { date: "2026-02-25", plan: 2200, extra: 100 },
+    // Lookback dates before 7d window ending 2026-03-10 (window starts 2026-03-04)
+    { date: "2026-03-01", plan: 1400, extra: 300 },
+    { date: "2026-03-03", plan: 1650, extra: 250 },
+    { date: "2026-03-04", plan: 1900, extra: 200 },
+    { date: "2026-03-06", plan: 2050, extra: 150 },
+    { date: "2026-03-08", plan: 1800, extra: 100 },
+    { date: "2026-03-10", plan: 1700, extra: 400 }
+  ];
+  const meals = [];
+  sampleDays.forEach((d, idx) => {
+    meals.push({ id: `p_${idx}`, date: d.date, name: "Plan", kcal: d.plan, p: 120, l: 45, g: 150, source: "plan" });
+    meals.push({ id: `e_${idx}`, date: d.date, name: "Extra", kcal: d.extra, p: 10, l: 10, g: 20, source: "extra" });
+  });
+
+  const selectedDate = "2026-03-10";
+  for (const range of ["all", "30d", "14d", "7d"]) {
+    const dom = createMockCalorieDom();
+    renderCalorieReport({
+      ...dom,
+      meals,
+      profile: DEFAULT_PROFILE,
+      dayType: "avg",
+      metaPhase: "s1_s3",
+      selectedDate,
+      range
+    });
+    const actual = extractRollingPointsFromSvg(dom.svgEl.innerHTML).map(({ date, valText, count }) => ({
+      date,
+      valText,
+      count
+    }));
+    const expected = computeReferenceRolling(meals, selectedDate, range);
+    assert.deepEqual(actual, expected, `rolling average mismatch for range=${range}`);
+  }
+
+  // Explicitly verify lookback before days[0] for 7d:
+  // days[0] is 2026-03-04, winStart is 2026-02-26 -> includes 2026-03-01 (1700), 2026-03-03 (1900), 2026-03-04 (2100) => avg 1900, count 3
+  const dom7d = createMockCalorieDom();
+  renderCalorieReport({
+    ...dom7d,
+    meals,
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate,
+    range: "7d"
+  });
+  const pts7d = extractRollingPointsFromSvg(dom7d.svgEl.innerHTML);
+  assert.equal(pts7d[0].date, "2026-03-04");
+  assert.equal(pts7d[0].count, 3);
+  assert.equal(pts7d[0].valText, formatInt(1900));
+});
+
+test("renderCalorieReport handles empty meals and missing/invalid meal dates falling back to todayYmd", () => {
+  const emptyDom = createMockCalorieDom();
+  renderCalorieReport({
+    ...emptyDom,
+    meals: [],
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate: "2026-03-10",
+    range: "all"
+  });
+  assert.equal(emptyDom.svgEl.classList.contains("is-empty"), true);
+
+  const todayYmd = getTodayYmd();
+  const yesterdayYmd = addDaysYmd(todayYmd, -1);
+  const fallbackDom = createMockCalorieDom();
+  renderCalorieReport({
+    ...fallbackDom,
+    meals: [
+      { id: "m1", date: yesterdayYmd, name: "Hier", kcal: 1800, p: 130, l: 50, g: 160, source: "plan" },
+      { id: "m2", date: "", name: "Sans date", kcal: 600, p: 40, l: 15, g: 50, source: "plan" },
+      { id: "m3", date: "not-a-date", name: "Date invalide", kcal: 400, p: 20, l: 10, g: 40, source: "extra" }
+    ],
+    profile: DEFAULT_PROFILE,
+    dayType: "avg",
+    metaPhase: "s1_s3",
+    selectedDate: todayYmd,
+    range: "7d"
+  });
+  assert.equal(fallbackDom.svgEl.classList.contains("is-empty"), false);
+  // Today total should combine both missing-date and invalid-date meals (600 + 400 = 1000 kcal)
+  assert.ok(fallbackDom.splitWrapEl.innerHTML.includes(`${formatInt(1000)} kcal`));
+  const pts = extractRollingPointsFromSvg(fallbackDom.svgEl.innerHTML);
+  assert.equal(pts.length, 2);
+  assert.equal(pts[1].date, todayYmd);
+  assert.equal(pts[1].count, 2);
+  assert.equal(pts[1].valText, formatInt(1400)); // (1800 + 1000) / 2
+});
+
+test("renderCalorieReport scales linearly from 365 to 730 days (2,920 meals)", () => {
+  const buildMeals = (numDays) => {
+    const meals = [];
+    const startDate = "2024-01-01";
+    let lastDate = startDate;
+    for (let d = 0; d < numDays; d++) {
+      const dt = addDaysYmd(startDate, d);
+      lastDate = dt;
+      for (let j = 0; j < 4; j++) {
+        meals.push({
+          id: `m_${d}_${j}`,
+          date: dt,
+          name: `Meal ${j}`,
+          kcal: 450 + ((d + j) % 5) * 30,
+          p: 35,
+          l: 15,
+          g: 45,
+          source: j < 3 ? "plan" : "extra"
+        });
+      }
+    }
+    return { meals, lastDate };
+  };
+
+  const measureAvgMs = (numDays) => {
+    const { meals, lastDate } = buildMeals(numDays);
+    const dom = createMockCalorieDom();
+    const params = {
+      ...dom,
+      meals,
+      profile: DEFAULT_PROFILE,
+      dayType: "avg",
+      metaPhase: "s1_s3",
+      selectedDate: lastDate,
+      range: "all"
+    };
+    // Warm up JIT
+    for (let i = 0; i < 5; i++) renderCalorieReport(params);
+    const runs = 10;
+    const t0 = performance.now();
+    for (let i = 0; i < runs; i++) renderCalorieReport(params);
+    return { avgMs: (performance.now() - t0) / runs, dom };
+  };
+
+  const res365 = measureAvgMs(365);
+  const res730 = measureAvgMs(730);
+
+  const pts = extractRollingPointsFromSvg(res730.dom.svgEl.innerHTML);
+  assert.equal(pts.length, 730);
+  assert.equal(pts[0].count, 1);
+  assert.equal(pts[6].count, 7);
+  assert.equal(pts[729].count, 7);
+
+  // Doubling days from 365 -> 730 should scale linearly (~<= 2.5x), not quadratically
+  const ratio = res730.avgMs / Math.max(0.01, res365.avgMs);
+  assert.ok(
+    ratio < 2.6,
+    `expected linear O(D) scaling 730d/365d (<2.6x), got ${ratio.toFixed(2)}x (${res365.avgMs.toFixed(2)} ms -> ${res730.avgMs.toFixed(2)} ms)`
+  );
 });
