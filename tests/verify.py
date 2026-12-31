@@ -262,6 +262,7 @@ assert "gistToken" not in storage_js.split("buildBackupObject")[1].split("valida
 assert "PBKDF2" in sync_js and "AES-GCM" in sync_js
 assert "seche_food_favorites" in storage_js
 assert "hydrateFromIdbIfEmpty" in app_js and "shouldRemindBackup" in app_js
+assert 'http-equiv="Content-Security-Policy"' in html
 print("SECURITY & FEATURE CHECKS: OK")
 
 # 7. Privacy & secret audit across all repo source files

@@ -43,6 +43,16 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const ctx = await browser.newContext({ viewport, colorScheme: "dark" });
   const page = await ctx.newPage();
   const errors = [];
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => {
+      window.__cspViolations.push({
+        effectiveDirective: e.effectiveDirective,
+        violatedDirective: e.violatedDirective,
+        blockedURI: e.blockedURI
+      });
+    });
+  });
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
@@ -159,14 +169,109 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   assert.match(status, /Restauré \(1 repas, 1 mesure\)/, `[${label}] unexpected restore status: ${status}`);
 
   assert.deepEqual(errors, [], `[${label}] unexpected errors:\n${errors.join("\n")}`);
+  const cspViolations = await page.evaluate(() => window.__cspViolations || []);
+  assert.deepEqual(cspViolations, [], `[${label}] unexpected CSP violations:\n${JSON.stringify(cspViolations)}`);
   await ctx.close();
   console.log(`E2E ${label}: OK`);
+}
+
+function startUnauthorizedCanaryServer() {
+  return new Promise((resolve) => {
+    let requestCount = 0;
+    const server = http.createServer((req, res) => {
+      requestCount++;
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Access-Control-Allow-Origin": "*"
+      });
+      res.end("canary");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({
+        server,
+        url: `http://127.0.0.1:${addr.port}/csp-canary`,
+        getRequestCount: () => requestCount
+      });
+    });
+  });
+}
+
+async function runCspVerification(browser, baseUrl) {
+  const canary = await startUnauthorizedCanaryServer();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.__initialCspViolations = [];
+      document.addEventListener("securitypolicyviolation", (e) => {
+        if (!window.__cspTestActive) {
+          window.__initialCspViolations.push(e.effectiveDirective);
+        }
+      });
+    });
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+    const initialViolations = await page.evaluate(() => window.__initialCspViolations || []);
+    assert.deepEqual(initialViolations, [], `Unexpected CSP violations on initial load: ${initialViolations.join(", ")}`);
+
+    const result = await page.evaluate(async (canaryUrl) => {
+      window.__cspTestActive = true;
+      const violations = [];
+      document.addEventListener("securitypolicyviolation", (e) => {
+        violations.push(e.effectiveDirective);
+      });
+
+      window.__cspCanary = "blocked";
+      const s = document.createElement("script");
+      s.textContent = 'window.__cspCanary = "inline_unblocked";';
+      document.head.appendChild(s);
+
+      let fetchSucceeded = false;
+      try {
+        const res = await fetch(canaryUrl);
+        fetchSucceeded = res.ok;
+      } catch (_) {
+        fetchSucceeded = false;
+      }
+
+      // Allow queued securitypolicyviolation events to dispatch
+      await new Promise((r) => setTimeout(r, 50));
+
+      return {
+        inlineScriptExecuted: window.__cspCanary !== "blocked",
+        fetchSucceeded,
+        violations
+      };
+    }, canary.url);
+
+    assert.equal(result.inlineScriptExecuted, false, "Expected inline script to be blocked by CSP");
+    assert.equal(result.fetchSucceeded, false, "Expected unauthorized cross-origin fetch to be blocked by CSP");
+    assert.equal(canary.getRequestCount(), 0, "Expected unauthorized canary server to receive 0 requests");
+    assert.ok(result.violations.length >= 2, `Expected at least 2 securitypolicyviolation events, got ${result.violations.length}: ${result.violations.join(", ")}`);
+    assert.ok(
+      result.violations.some((d) => d === "script-src-elem" || d === "script-src"),
+      `Expected script-src violation in ${JSON.stringify(result.violations)}`
+    );
+    assert.ok(
+      result.violations.includes("connect-src"),
+      `Expected connect-src violation in ${JSON.stringify(result.violations)}`
+    );
+    console.log(`E2E CSP enforcement: OK (${result.violations.join(", ")})`);
+  } finally {
+    await ctx.close();
+    canary.server.close();
+  }
 }
 
 const { server, url } = await startStaticServer();
 let browser;
 try {
-  browser = await chromium.launch();
+  const launchOpts = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+    : {};
+  browser = await chromium.launch(launchOpts);
+  await runCspVerification(browser, url);
   await runViewportChecks(browser, url, { width: 1280, height: 800 }, "Desktop 1280x800");
   await runViewportChecks(browser, url, { width: 360, height: 800 }, "Mobile 360x800");
 } finally {
