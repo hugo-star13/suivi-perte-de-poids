@@ -679,7 +679,6 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 }
 .chart-scroll {
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   border-radius: 10px;
   background: var(--surface-2);
 }

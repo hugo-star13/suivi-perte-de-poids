@@ -41,6 +41,7 @@ function startStaticServer() {
 
 async function runViewportChecks(browser, baseUrl, viewport, label) {
   const ctx = await browser.newContext({ viewport, colorScheme: "dark" });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(baseUrl).origin });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
@@ -50,9 +51,13 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
 
   await page.goto(baseUrl, { waitUntil: "networkidle" });
 
-  // 1. System dark theme applied automatically + manual toggle round-trip
+  // 1. System dark theme applied automatically + live OS theme change + manual toggle round-trip
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   assert.equal(theme, "dark", `[${label}] expected dark theme from system preference`);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
 
   // 2. Welcome modal visible on empty storage -> Escape closes it, reopen via reload & load demo
   await page.waitForSelector("#welcomeModal:not(.hidden)");
@@ -100,6 +105,8 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   // 5. Menu & Courses single copy button, readable list & phase scaling
   await page.click(`[data-tab="menu"] >> visible=true`);
   assert.equal(await page.locator("#copyJsonBtn").count(), 1);
+  await page.click("#copyJsonBtn");
+  await page.waitForFunction(() => document.getElementById("toast")?.textContent?.includes("JSON copié pour Google Keep Notes"));
   await page.click("#readableCoursesDetails > summary");
   assert.ok((await page.locator("#readableCoursesWrap .ing-chip").count()) > 0, `[${label}] expected readable shopping chips`);
   await page.click('#menuPhasePills [data-phase="plateau1"]');
@@ -128,7 +135,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click('#chartMetricPills [data-metric="lean"]');
   assert.ok((await page.locator("#weightChart polyline").count()) >= 3, `[${label}] expected >=3 chart curves`);
 
-  // 8. Backup round-trip (UI export button timestamp + wipe + paste restore)
+  // 8. Backup round-trip (UI export button timestamp + clipboard copy + wipe + paste restore + file import)
   await page.click(`[data-tab="backup"] >> visible=true`);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -137,6 +144,8 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   assert.match(download.suggestedFilename(), /^suivi_poids_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected download name`);
   const lastBackupTxt = await page.textContent("#lastBackupDate");
   assert.ok(!lastBackupTxt.includes("aucune enregistrée"), `[${label}] expected #lastBackupDate updated after export`);
+  await page.click("#copyBackupBtn");
+  await page.waitForFunction(() => document.getElementById("toast")?.textContent?.includes("Sauvegarde JSON copiée"));
   const backupJson = await page.evaluate(async () => {
     const { buildBackupObject } = await import("./js/storage.js");
     return JSON.stringify(buildBackupObject({
@@ -157,6 +166,27 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click("#restorePasteBtn");
   const status = await page.textContent("#backupStatus");
   assert.match(status, /Restauré \(1 repas, 1 mesure\)/, `[${label}] unexpected restore status: ${status}`);
+
+  // Invalid file import rejects schema and clears file input
+  await page.setInputFiles("#importFileInput", {
+    name: "invalid.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{not-valid-json", "utf-8")
+  });
+  await page.waitForFunction(() => document.getElementById("backupStatus")?.textContent?.startsWith("Schéma rejeté : "));
+  assert.equal(await page.inputValue("#importFileInput"), "", `[${label}] expected #importFileInput cleared after invalid file`);
+
+  // Valid file import via #importFileInput restores backup and clears file input
+  page.once("dialog", (d) => d.accept());
+  await page.click("#wipeDataBtn");
+  await page.waitForFunction(() => !document.getElementById("setupBanner")?.classList.contains("hidden"));
+  await page.setInputFiles("#importFileInput", {
+    name: "backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(backupJson, "utf-8")
+  });
+  await page.waitForFunction(() => /Restauré \(1 repas, 1 mesure\)/.test(document.getElementById("backupStatus")?.textContent || ""));
+  assert.equal(await page.inputValue("#importFileInput"), "", `[${label}] expected #importFileInput cleared after valid file import`);
 
   assert.deepEqual(errors, [], `[${label}] unexpected errors:\n${errors.join("\n")}`);
   await ctx.close();

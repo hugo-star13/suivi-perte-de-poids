@@ -144,32 +144,15 @@ function toast(msg) {
 }
 
 async function copyText(text, okMsg) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    try {
       await navigator.clipboard.writeText(text);
       toast(okMsg);
       return true;
-    }
-  } catch (_) {}
-  const tmp = document.createElement("textarea");
-  tmp.value = text;
-  tmp.setAttribute("readonly", "");
-  tmp.style.position = "fixed";
-  tmp.style.opacity = "0";
-  document.body.appendChild(tmp);
-  let ok = false;
-  try {
-    tmp.focus();
-    tmp.select();
-    try { tmp.setSelectionRange(0, text.length); } catch (_) {}
-    ok = Boolean(document.execCommand("copy"));
-  } catch (_) {
-    ok = false;
-  } finally {
-    tmp.remove();
+    } catch (_) {}
   }
-  toast(ok ? okMsg : "Copie impossible sur ce navigateur");
-  return ok;
+  toast("Copie impossible sur ce navigateur");
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,8 +189,7 @@ if (window.matchMedia) {
       applyTheme(getSystemTheme());
     }
   };
-  if (typeof mq.addEventListener === "function") mq.addEventListener("change", onSystemThemeChange);
-  else if (typeof mq.addListener === "function") mq.addListener(onSystemThemeChange);
+  mq.addEventListener("change", onSystemThemeChange);
 }
 
 document.getElementById("themeToggleDesk").addEventListener("click", toggleTheme);
@@ -2148,26 +2130,25 @@ document.getElementById("copyBackupBtn").addEventListener("click", async () => {
   if (copied) recordExportTimestamp();
 });
 
-document.getElementById("importFileInput").addEventListener("change", (e) => {
+document.getElementById("importFileInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
+  let raw;
+  try {
     try {
-      applyBackupObject(JSON.parse(reader.result));
-    } catch (err) {
-      document.getElementById("backupStatus").textContent = "Schéma rejeté : " + err.message;
-      toast("Fichier invalide");
-    } finally {
-      e.target.value = "";
+      raw = await file.text();
+    } catch (_) {
+      document.getElementById("backupStatus").textContent = "Impossible de lire le fichier sélectionné.";
+      toast("Erreur de lecture du fichier");
+      return;
     }
-  };
-  reader.onerror = () => {
-    document.getElementById("backupStatus").textContent = "Impossible de lire le fichier sélectionné.";
-    toast("Erreur de lecture du fichier");
+    applyBackupObject(JSON.parse(raw));
+  } catch (err) {
+    document.getElementById("backupStatus").textContent = "Schéma rejeté : " + err.message;
+    toast("Fichier invalide");
+  } finally {
     e.target.value = "";
-  };
-  reader.readAsText(file);
+  }
 });
 
 document.getElementById("restorePasteBtn").addEventListener("click", () => {
