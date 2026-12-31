@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const swSource = fs.readFileSync(path.resolve(__dirname, "../sw.js"), "utf8");
+const CURRENT_CACHE = swSource.match(/const CACHE_NAME = "([^"]+)"/)[1];
+const OLD_CACHE = "suivi-poids-old";
 
 function createSwHarness({
   swUrl = "https://hugo-star13.github.io/suivi-perte-de-poids/sw.js",
@@ -144,8 +146,8 @@ function createSwHarness({
 test("activate deletes only outdated suivi-poids-* caches and preserves sibling PWA caches", async () => {
   const harness = createSwHarness({
     initialCaches: {
-      "suivi-poids-v3": {},
-      "suivi-poids-v4": {},
+      [OLD_CACHE]: {},
+      [CURRENT_CACHE]: {},
       "bougies-v23": {},
       "gym-ready-app-0.1.9": {}
     }
@@ -153,17 +155,17 @@ test("activate deletes only outdated suivi-poids-* caches and preserves sibling 
 
   await harness.dispatchActivate();
 
-  assert.deepEqual(harness.deletedCaches, ["suivi-poids-v3"]);
+  assert.deepEqual(harness.deletedCaches, [OLD_CACHE]);
   assert.deepEqual(
     harness.getCacheNames().sort(),
-    ["bougies-v23", "gym-ready-app-0.1.9", "suivi-poids-v4"]
+    ["bougies-v23", "gym-ready-app-0.1.9", CURRENT_CACHE].sort()
   );
 });
 
 test("fetch ignores same-origin requests outside the app base path", async () => {
   const harness = createSwHarness({
     initialCaches: {
-      "suivi-poids-v4": {},
+      [CURRENT_CACHE]: {},
       "bougies-v23": {
         "https://hugo-star13.github.io/bougies/index.html": new Response("bougies", { status: 200 })
       }
@@ -188,7 +190,7 @@ test("fetch ignores same-origin requests outside the app base path", async () =>
 test("fetch handles in-scope navigation offline fallback using CACHE_NAME only", async () => {
   const harness = createSwHarness({
     initialCaches: {
-      "suivi-poids-v4": {
+      [CURRENT_CACHE]: {
         "./index.html": new Response("suivi-app-shell", { status: 200 })
       },
       "bougies-v23": {
@@ -205,7 +207,7 @@ test("fetch handles in-scope navigation offline fallback using CACHE_NAME only",
 
   assert.equal(result.fetchIntercepted, true);
   assert.equal(harness.getGlobalCacheMatchCalls(), 0);
-  assert.ok(harness.openedCaches.includes("suivi-poids-v4"));
+  assert.ok(harness.openedCaches.includes(CURRENT_CACHE));
   assert.equal(await result.response.text(), "suivi-app-shell");
 });
 
@@ -213,7 +215,7 @@ test("fetch handles in-scope asset requests using CACHE_NAME only", async () => 
   const assetUrl = "https://hugo-star13.github.io/suivi-perte-de-poids/styles.css";
   const harness = createSwHarness({
     initialCaches: {
-      "suivi-poids-v4": {
+      [CURRENT_CACHE]: {
         [assetUrl]: new Response("/* suivi css */", { status: 200 })
       },
       "bougies-v23": {
@@ -230,6 +232,6 @@ test("fetch handles in-scope asset requests using CACHE_NAME only", async () => 
 
   assert.equal(result.fetchIntercepted, true);
   assert.equal(harness.getGlobalCacheMatchCalls(), 0);
-  assert.ok(harness.openedCaches.includes("suivi-poids-v4"));
+  assert.ok(harness.openedCaches.includes(CURRENT_CACHE));
   assert.equal(await result.response.text(), "/* suivi css */");
 });

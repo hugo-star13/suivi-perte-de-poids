@@ -456,3 +456,87 @@ test("pushEncryptedGist and pullEncryptedGist handle truncated raw_url payloads"
     globalThis.fetch = origFetch;
   }
 });
+
+test("vendored barcode-detector ponyfill exports BarcodeDetector and setZXingModuleOverrides", async () => {
+  const mod = await import("../js/vendor/barcode-detector/pure.js");
+  assert.equal(typeof mod.BarcodeDetector, "function");
+  assert.equal(typeof mod.setZXingModuleOverrides, "function");
+  const formats = await mod.BarcodeDetector.getSupportedFormats();
+  assert.ok(Array.isArray(formats) && formats.includes("ean_13"));
+});
+
+test("scanner releases camera stream and falls back to manual EAN when local WASM init fails", async () => {
+  const { createBarcodeScannerController } = await import("../js/scanner.js");
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  const origNavigator = globalThis.navigator;
+  const origHTMLElement = globalThis.HTMLElement;
+  const origFetch = globalThis.fetch;
+
+  const requestedUrls = [];
+  let trackStopped = false;
+  let videoPaused = false;
+
+  const fakeStream = {
+    getTracks: () => [{ stop: () => { trackStopped = true; } }]
+  };
+  const modalEl = {
+    classList: {
+      hidden: true,
+      add(c) { if (c === "hidden") this.hidden = true; },
+      remove(c) { if (c === "hidden") this.hidden = false; },
+      contains(c) { return c === "hidden" ? this.hidden : false; }
+    },
+    contains: () => false
+  };
+  const videoEl = {
+    srcObject: null,
+    readyState: 0,
+    play: async () => {},
+    pause: () => { videoPaused = true; }
+  };
+  const statusEl = { textContent: "" };
+  const closeBtnEl = { focus: () => {} };
+
+  globalThis.HTMLElement = class {};
+  globalThis.window = { isSecureContext: true };
+  globalThis.document = { activeElement: null, contains: () => false };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: async () => fakeStream
+      }
+    }
+  });
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    throw new Error("Simulated WASM fetch failure");
+  };
+
+  try {
+    const ctrl = createBarcodeScannerController({
+      modalEl,
+      videoEl,
+      statusEl,
+      closeBtnEl,
+      triggerBtnEl: { focus: () => {} }
+    });
+    await ctrl.open();
+    assert.equal(trackStopped, true, "expected camera track to be stopped on WASM init failure");
+    assert.equal(videoPaused, true, "expected video to be paused on WASM init failure");
+    assert.equal(videoEl.srcObject, null, "expected video.srcObject to be cleared");
+    assert.match(statusEl.textContent, /Saisissez le code EAN manuellement/);
+    assert.equal(
+      requestedUrls.some((u) => /jsdelivr\.net/i.test(u)),
+      false,
+      `unexpected external CDN request: ${requestedUrls.join(", ")}`
+    );
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.document = origDocument;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNavigator });
+    globalThis.HTMLElement = origHTMLElement;
+    globalThis.fetch = origFetch;
+  }
+});

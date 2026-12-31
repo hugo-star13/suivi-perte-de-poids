@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "suivi-poids-";
-const CACHE_NAME = "suivi-poids-v4";
+const CACHE_NAME = "suivi-poids-v5";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -17,6 +17,8 @@ const PRECACHE_ASSETS = [
   "./js/storage.js",
   "./js/charts.js",
   "./js/scanner.js",
+  "./js/vendor/barcode-detector/pure.js",
+  "./js/vendor/barcode-detector/zxing_reader.wasm",
   "./js/sync.js",
   "./js/demo.js",
   "./js/app.js"
