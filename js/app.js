@@ -130,6 +130,62 @@ function persistState() {
   persistAllState(getStateSnapshot());
 }
 
+function resetAppState() {
+  profile = { ...DEFAULT_PROFILE };
+  dayType = "avg";
+  metaPhase = "s1_s3";
+  phaseStartedAt = "";
+  rotationIdx = 0;
+  meals = [];
+  measures = [];
+  checkedSteps = {};
+  savedFoods = [];
+  lastBackupIso = "";
+  isDemoMode = false;
+  backupReminderSnoozed = false;
+  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
+}
+
+function clearDemoModeData() {
+  meals = [];
+  measures = [];
+  checkedSteps = {};
+  savedFoods = [];
+  lastBackupIso = "";
+  isDemoMode = false;
+}
+
+function renderFullUi({ skipProfileForm = false } = {}) {
+  syncPhasePills();
+  if (!skipProfileForm) {
+    fillProfileForm(profile);
+    renderCalculatorPreview(profile);
+  }
+  renderBrandAndDashboard();
+  renderMenu();
+  renderQuickMealSelect();
+  renderSavedFoods();
+  renderMeals();
+  renderMeasuresTable();
+  renderChart();
+  renderBackupMeta();
+}
+
+function renderProfileChangeUi(clearedDemo) {
+  renderBrandAndDashboard();
+  renderCalculatorPreview(profile);
+  if (clearedDemo) {
+    renderMenu();
+    renderQuickMealSelect();
+    renderSavedFoods();
+    renderMeasuresTable();
+    renderBackupMeta();
+  }
+  renderMeals();
+  renderMeasureSummary();
+  renderChart();
+}
+
 // ---------------------------------------------------------------------------
 // Toast & Clipboard
 // ---------------------------------------------------------------------------
@@ -404,17 +460,7 @@ function loadDemoData() {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(false);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  renderFullUi();
   switchTab("dash");
   const clearBtn = document.getElementById("clearDemoBtn");
   if (clearBtn) clearBtn.focus();
@@ -425,31 +471,9 @@ function clearDemoData(confirmNeeded = true) {
   if (confirmNeeded && !confirm("Effacer les données de démonstration pour repartir sur un profil vierge ?")) {
     return;
   }
-  profile = { ...DEFAULT_PROFILE };
-  dayType = "avg";
-  metaPhase = "s1_s3";
-  phaseStartedAt = "";
-  rotationIdx = 0;
-  meals = [];
-  measures = [];
-  checkedSteps = {};
-  savedFoods = [];
-  lastBackupIso = "";
-  isDemoMode = false;
-  backupReminderSnoozed = false;
-  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
+  resetAppState();
   persistState();
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  renderFullUi();
   toast("Données de démonstration effacées");
 }
 
@@ -810,12 +834,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       if (!confirm("Quitter le mode démonstration et effacer les données fictives (repas, mesures, favoris, coches) avant d'appliquer ce profil ?")) {
         return;
       }
-      meals = [];
-      measures = [];
-      checkedSteps = {};
-      savedFoods = [];
-      lastBackupIso = "";
-      isDemoMode = false;
+      clearDemoModeData();
       phaseStartedAt = "";
       safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
       clearedDemo = true;
@@ -833,18 +852,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     errEl.classList.add("hidden");
     closeWelcomeModal(false);
     persistState();
-    renderBrandAndDashboard();
-    renderCalculatorPreview(profile);
-    if (clearedDemo) {
-      renderMenu();
-      renderQuickMealSelect();
-      renderSavedFoods();
-      renderMeasuresTable();
-      renderBackupMeta();
-    }
-    renderMeals();
-    renderMeasureSummary();
-    renderChart();
+    renderProfileChangeUi(clearedDemo);
     toast("Profil enregistré et appliqué");
   } catch (err) {
     errEl.textContent = err.message;
@@ -860,12 +868,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     if (!confirm("Quitter le mode démonstration et effacer également les données fictives (repas, mesures, favoris, coches) ?")) {
       return;
     }
-    meals = [];
-    measures = [];
-    checkedSteps = {};
-    savedFoods = [];
-    lastBackupIso = "";
-    isDemoMode = false;
+    clearDemoModeData();
     clearedDemo = true;
   }
   profileFormDirty = false;
@@ -874,18 +877,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   profile = { ...DEFAULT_PROFILE };
   fillProfileForm(profile);
   persistState();
-  renderBrandAndDashboard();
-  renderCalculatorPreview(profile);
-  if (clearedDemo) {
-    renderMenu();
-    renderQuickMealSelect();
-    renderSavedFoods();
-    renderMeasuresTable();
-    renderBackupMeta();
-  }
-  renderMeals();
-  renderMeasureSummary();
-  renderChart();
+  renderProfileChangeUi(clearedDemo);
   toast("Profil réinitialisé");
 });
 
@@ -2097,17 +2089,7 @@ function applyBackupObject(obj) {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
   closeWelcomeModal(true);
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  renderFullUi();
   document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
   toast("Sauvegarde validée et restaurée");
   return true;
@@ -2266,19 +2248,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   getAllWipeKeys().forEach(safeStorageRemove);
   await clearIdbMirror();
   applyTheme(getSystemTheme());
-  profile = { ...DEFAULT_PROFILE };
-  dayType = "avg";
-  metaPhase = "s1_s3";
-  phaseStartedAt = "";
-  rotationIdx = 0;
-  meals = [];
-  measures = [];
-  checkedSteps = {};
-  savedFoods = [];
-  lastBackupIso = "";
-  isDemoMode = false;
-  backupReminderSnoozed = false;
-  safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
+  resetAppState();
   const gistTokenEl = document.getElementById("gistToken");
   const gistIdEl = document.getElementById("gistId");
   const gistPassEl = document.getElementById("gistPassphrase");
@@ -2287,17 +2257,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   if (gistIdEl) gistIdEl.value = "";
   if (gistPassEl) gistPassEl.value = "";
   if (gistRemEl) gistRemEl.checked = false;
-  syncPhasePills();
-  fillProfileForm(profile);
-  renderCalculatorPreview(profile);
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  renderFullUi();
   document.getElementById("backupStatus").textContent = "Toutes les données locales ont été effacées.";
   toast("Données réinitialisées");
 });
@@ -2320,20 +2280,8 @@ function reloadFromStorage(fromStorageEvent = false) {
   isDemoMode = loadDemoModeFlag();
   ensureMeasureIds();
   ensureMealIds();
-  syncPhasePills();
   const editingMeta = document.getElementById("tab-meta").classList.contains("active") && profileFormDirty;
-  if (!editingMeta) {
-    fillProfileForm(profile);
-    renderCalculatorPreview(profile);
-  }
-  renderBrandAndDashboard();
-  renderMenu();
-  renderQuickMealSelect();
-  renderSavedFoods();
-  renderMeals();
-  renderMeasuresTable();
-  renderChart();
-  renderBackupMeta();
+  renderFullUi({ skipProfileForm: editingMeta });
   if (profile.configured || meals.length > 0 || measures.length > 0) {
     closeWelcomeModal(true);
   } else if (fromStorageEvent && !isDemoMode) {
