@@ -180,26 +180,16 @@ export function renderWeightChart({ svgEl, legendEl, measures, profile, selected
   activeKeys.forEach(key => {
     const meta = CHART_METRICS[key];
     const yFn = meta.axis === "kg" ? yKg : yPct;
-    const segments = [];
-    let currentSeg = [];
     const allPts = [];
     series.forEach((m, i) => {
       const v = getChartMetricValue(m, key);
       if (v > 0) {
-        const pt = { x: xFor(i), y: yFn(v), date: m.date, val: v };
-        currentSeg.push(pt);
-        allPts.push(pt);
-      } else if (currentSeg.length) {
-        segments.push(currentSeg);
-        currentSeg = [];
+        allPts.push({ x: xFor(i), y: yFn(v), date: m.date, val: v });
       }
     });
-    if (currentSeg.length) segments.push(currentSeg);
-    segments.forEach(seg => {
-      if (seg.length > 1) {
-        curvesSvg += `<polyline fill="none" stroke="${meta.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${seg.map(p => `${p.x},${p.y}`).join(" ")}" />`;
-      }
-    });
+    if (allPts.length > 1) {
+      curvesSvg += `<polyline fill="none" stroke="${meta.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${allPts.map(p => `${p.x},${p.y}`).join(" ")}" />`;
+    }
     curvesSvg += allPts.map(p =>
       `<circle cx="${p.x}" cy="${p.y}" r="4" fill="${meta.color}"><title>${escapeHtml(p.date)} · ${escapeHtml(meta.label)} : ${formatDec(p.val, 1)} ${escapeHtml(meta.unit)}</title></circle>`
     ).join("");
