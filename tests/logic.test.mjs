@@ -63,8 +63,8 @@ test("computeTargets supports variable deficits, Katch-McArdle and phases", () =
     fatPerKg: 0.8
   };
   const base = computeTargets(baseProf, "s1_s3");
-  assert.equal(base.kcalTrain, 2625);
-  assert.equal(base.kcalOff, 2375);
+  assert.equal(base.train.kcal, 2625);
+  assert.equal(base.off.kcal, 2375);
   assert.equal(base.p, 170);
 
   const p1 = computeTargets(baseProf, "plateau1");
@@ -225,8 +225,8 @@ test("computeTargets clamps calories at 1200 kcal floor on extreme deficit", () 
     fatPerKg: 0.8
   };
   const res = computeTargets(lowProf, "plateau2");
-  assert.equal(res.kcalTrain, 1200);
-  assert.equal(res.kcalOff, 1200);
+  assert.equal(res.train.kcal, 1200);
+  assert.equal(res.off.kcal, 1200);
   assert.equal(res.kcalAvg, 1200);
 });
 
