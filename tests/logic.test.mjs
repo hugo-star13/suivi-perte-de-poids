@@ -51,10 +51,19 @@ import {
   MAX_BACKUP_CHECKED_STEPS,
   MAX_BACKUP_SAVED_FOODS,
   getUtf8ByteLength,
-  persistAllState,
+  QUARANTINE_PREFIX,
   buildBackupObject,
   validateBackupObject,
-  shouldRemindBackup
+  shouldRemindBackup,
+  safeStorageGetJson,
+  loadInitialMeals,
+  persistAllState,
+  getQuarantinedEntries,
+  hasQuarantinedKeys,
+  isKeyQuarantined,
+  buildQuarantineExportObject,
+  clearQuarantinedKeys,
+  resetQuarantineState
 } from "../js/storage.js";
 import {
   MAX_CALORIE_CHART_BARS,
@@ -1096,4 +1105,102 @@ test("cloneMealsForDate and cloneMealEntry clone meals with fresh unique IDs", (
   assert.notEqual(dup.id, meals[2].id);
   assert.equal(dup.name, "Yaourt");
   assert.equal(dup.slot, "collation");
+});
+
+function createMockLocalStorage(initial = {}, { failSet = false } = {}) {
+  const store = new Map(Object.entries(initial));
+  return {
+    get length() { return store.size; },
+    key(i) { return Array.from(store.keys())[i] ?? null; },
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) {
+      if (failSet) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      store.set(k, String(v));
+    },
+    removeItem(k) { store.delete(k); },
+    _store: store
+  };
+}
+
+test("persistAllState reports failed localStorage keys under QuotaExceededError", async () => {
+  const origLocalStorage = globalThis.localStorage;
+  resetQuarantineState();
+  globalThis.localStorage = createMockLocalStorage({}, { failSet: true });
+  try {
+    const snap = createDemoSnapshot("2026-12-31");
+    snap.isDemoMode = false;
+    const health = persistAllState(snap);
+    assert.equal(health.ok, false);
+    assert.equal(health.localStorageOk, false);
+    assert.ok(health.failedKeys.includes(STORAGE_KEYS.meals));
+    assert.ok(health.failedKeys.includes(STORAGE_KEYS.profile));
+    assert.equal(health.idbStatus, "pending");
+    const idbOk = await health.idbPromise;
+    assert.equal(idbOk, false);
+  } finally {
+    resetQuarantineState();
+    globalThis.localStorage = origLocalStorage;
+  }
+});
+
+test("corrupt JSON is quarantined without overwriting raw value and excludes gistToken from export", () => {
+  const origLocalStorage = globalThis.localStorage;
+  resetQuarantineState();
+  const corruptRaw = '[{"id":"ml_1","name":"Cassé"';
+  const mockLs = createMockLocalStorage({
+    [STORAGE_KEYS.meals]: corruptRaw,
+    [STORAGE_KEYS.gistToken]: "secret_token_do_not_export"
+  });
+  globalThis.localStorage = mockLs;
+  try {
+    const loadedMeals = loadInitialMeals();
+    assert.deepEqual(loadedMeals, []);
+    assert.equal(hasQuarantinedKeys(), true);
+    assert.equal(isKeyQuarantined(STORAGE_KEYS.meals), true);
+
+    const entries = getQuarantinedEntries();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].key, STORAGE_KEYS.meals);
+    assert.equal(entries[0].raw, corruptRaw);
+    assert.ok(entries[0].backupKey && entries[0].backupKey.startsWith(QUARANTINE_PREFIX));
+    assert.equal(mockLs.getItem(entries[0].backupKey), corruptRaw);
+
+    // persistAllState must not overwrite the corrupt key and must pause IDB mirror
+    const snap = createDemoSnapshot("2026-12-31");
+    snap.isDemoMode = false;
+    snap.meals = [];
+    const health = persistAllState(snap);
+    assert.equal(health.ok, true);
+    assert.ok(health.skippedQuarantinedKeys.includes(STORAGE_KEYS.meals));
+    assert.equal(health.idbStatus, "paused");
+    assert.equal(mockLs.getItem(STORAGE_KEYS.meals), corruptRaw);
+
+    // Quarantine export contains raw payload and never includes gistToken
+    const qExport = buildQuarantineExportObject();
+    assert.equal(qExport.entries.length, 1);
+    assert.equal(qExport.entries[0].raw, corruptRaw);
+    assert.equal(JSON.stringify(qExport).includes("secret_token_do_not_export"), false);
+
+    // Clearing quarantine removes corrupt & backup keys and re-enables writes
+    clearQuarantinedKeys({ removeCorruptValues: true });
+    assert.equal(hasQuarantinedKeys(), false);
+    assert.equal(mockLs.getItem(STORAGE_KEYS.meals), null);
+    assert.equal(mockLs.getItem(entries[0].backupKey), null);
+
+    // Non-protected keys or quota-full quarantine still preserve raw value in memory
+    globalThis.localStorage = createMockLocalStorage({ [STORAGE_KEYS.measures]: "{bad_json" }, { failSet: true });
+    const fallback = safeStorageGetJson(STORAGE_KEYS.measures, []);
+    assert.deepEqual(fallback, []);
+    const memEntries = getQuarantinedEntries();
+    assert.equal(memEntries.length, 1);
+    assert.equal(memEntries[0].storedInLocal, false);
+    assert.equal(memEntries[0].raw, "{bad_json");
+  } finally {
+    resetQuarantineState();
+    globalThis.localStorage = origLocalStorage;
+  }
 });

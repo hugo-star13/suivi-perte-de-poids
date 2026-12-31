@@ -447,8 +447,34 @@ th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--bord
   transition: opacity 0.2s;
   z-index: 50;
   max-width: calc(100vw - 32px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 .toast.show { opacity: 1; }
+.toast.show.has-action { pointer-events: auto; }
+.toast-msg { flex: 1 1 auto; min-width: 0; }
+.toast-action {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 11px;
+  min-height: 32px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.toast-action:hover { filter: brightness(1.06); }
+.toast-action:focus-visible { outline: 2px solid var(--bg); outline-offset: 2px; }
+[data-theme="dark"] .toast-action { color: #0b1117; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .toast-action { color: #0b1117; }
+}
 
 .modal-backdrop {
   position: fixed;
@@ -855,10 +881,14 @@ button.icon-nav-btn {
   .grid-2 { grid-template-columns: 1fr 1fr; }
   .toast { bottom: 20px; }
 }
-/* Backup reminder & demo mode banners */
+/* Backup reminder, storage error & demo mode banners */
 .banner.warn {
   background: var(--surface-2);
   border-color: var(--fat);
+}
+.banner.danger {
+  background: var(--surface-2);
+  border-color: var(--danger);
 }
 .banner.demo {
   background: var(--surface-2);
