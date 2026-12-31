@@ -75,6 +75,8 @@ import {
   loadLastBackupIso,
   loadDemoModeFlag,
   persistAllState,
+  persistStateKeys,
+  flushPendingIdbSync,
   hydrateFromIdbIfEmpty,
   restoreFromIdbMirror,
   clearIdbMirror,
@@ -204,9 +206,11 @@ function renderStorageHealthBanners() {
   }
 }
 
-function persistState() {
+function persistState(keys) {
   const seq = ++persistSeq;
-  const health = persistAllState(getStateSnapshot());
+  const health = (keys === undefined || keys === null)
+    ? persistAllState(getStateSnapshot())
+    : persistStateKeys(getStateSnapshot(), keys);
   storageHealth.localFailed = !health.localStorageOk;
   storageHealth.failedKeys = health.failedKeys;
   renderStorageHealthBanners();
@@ -462,6 +466,7 @@ document.getElementById("scannerModal").addEventListener("click", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     scannerController.stop(false);
+    flushPendingIdbSync();
     return;
   }
   const todayNow = getTodayYmd();
@@ -475,7 +480,10 @@ document.addEventListener("visibilitychange", () => {
     renderMeals();
   }
 });
-window.addEventListener("pagehide", () => scannerController.stop(false));
+window.addEventListener("pagehide", () => {
+  scannerController.stop(false);
+  flushPendingIdbSync();
+});
 
 document.addEventListener("keydown", (e) => {
   const scannerModal = document.getElementById("scannerModal");
@@ -1048,7 +1056,8 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       nextProfile.startDate = getTodayYmd();
       document.getElementById("pStartDate").value = nextProfile.startDate;
     }
-    if (!phaseStartedAt || clearedDemo) {
+    const phaseStartedChanged = !phaseStartedAt || clearedDemo;
+    if (phaseStartedChanged) {
       phaseStartedAt = nextProfile.startDate;
     }
     userInteractedOnStartup = true;
@@ -1056,7 +1065,9 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     profile = nextProfile;
     clearProfileFormError();
     closeWelcomeModal(false);
-    const saved = persistState();
+    const saved = clearedDemo
+      ? persistState()
+      : persistState(phaseStartedChanged ? ["profile", "phaseStartedAt"] : ["profile"]);
     renderBrandAndDashboard();
     renderCalculatorPreview(profile);
     if (clearedDemo) {
@@ -1096,7 +1107,9 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
   fillProfileForm(profile);
-  const saved = persistState();
+  const saved = clearedDemo
+    ? persistState()
+    : persistState(["profile", "phaseStartedAt"]);
   renderBrandAndDashboard();
   renderCalculatorPreview(profile);
   if (clearedDemo) {
@@ -1184,7 +1197,7 @@ document.getElementById("welcomeDismissBtn").addEventListener("click", () => clo
 document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
   p.addEventListener("click", () => {
     dayType = p.dataset.type;
-    persistState();
+    persistState(["dayType"]);
     renderBrandAndDashboard();
     renderCalorieReport();
   });
@@ -1218,12 +1231,13 @@ function syncPhasePills() {
 
 function setMetaPhase(phaseId) {
   if (!META_PHASES[phaseId]) return;
-  if (phaseId !== metaPhase) {
+  const phaseChanged = phaseId !== metaPhase;
+  if (phaseChanged) {
     phaseStartedAt = getTodayYmd();
     safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   }
   metaPhase = phaseId;
-  const saved = persistState();
+  const saved = persistState(phaseChanged ? ["metaPhase", "phaseStartedAt"] : ["metaPhase"]);
   syncPhasePills();
   renderBrandAndDashboard();
   updateLiveCalculatorPreview();
@@ -1256,7 +1270,7 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   if (!isValidCalendarDate(val)) return;
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  const saved = persistState();
+  const saved = persistState(["phaseStartedAt"]);
   renderPhaseTimelineAndSuggestion();
   if (saved.ok) toast("Date de début de phase mise à jour");
 });
@@ -1582,13 +1596,13 @@ document.getElementById("batchChecklist").addEventListener("change", (e) => {
   const id = e.target.dataset.stepId;
   if (!id) return;
   checkedSteps[id] = Boolean(e.target.checked);
-  persistState();
+  persistState(["checkedSteps"]);
   updateBatchProgressOnly();
 });
 
 document.getElementById("resetBatchBtn").addEventListener("click", () => {
   checkedSteps = {};
-  persistState();
+  persistState(["checkedSteps"]);
   document.querySelectorAll('#batchChecklist input[type="checkbox"][data-step-id]').forEach(input => {
     input.checked = false;
   });
@@ -1596,7 +1610,7 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 });
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
-  const saved = persistState();
+  const saved = persistState(["rotationIdx"]);
   renderMenu();
   renderQuickMealSelect();
   if (saved.ok) toast("Nouvelle rotation générée");
@@ -1728,7 +1742,7 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     source: "plan",
     slot: normalizeMealSlot(resolved.slot)
   });
-  const saved = persistState();
+  const saved = persistState(["meals"]);
   renderMeals();
   if (saved.ok) toast("Repas du plan ajouté au journal");
 });
@@ -1894,9 +1908,9 @@ document.getElementById("copyYesterdayBtn").addEventListener("click", () => {
   }
   meals.push(...cloned);
   editingMealId = null;
-  persistState();
+  const saved = persistState(["meals"]);
   renderMeals();
-  toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier`);
+  if (saved.ok) toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier`);
 });
 
 function saveInlineMealEdit(id, rowEl) {
@@ -1916,9 +1930,9 @@ function saveInlineMealEdit(id, rowEl) {
     });
     meals = nextMeals;
     editingMealId = null;
-    persistState();
+    const saved = persistState(["meals"]);
     renderMeals();
-    toast("Repas mis à jour");
+    if (saved.ok) toast("Repas mis à jour");
   } catch (err) {
     toast(err.message || "Valeurs invalides");
   }
@@ -1953,7 +1967,7 @@ document.getElementById("mealList").addEventListener("click", (e) => {
     const existingIds = new Set(meals.map(m => m.id));
     const copy = cloneMealEntry(orig, getSelectedLogDate(), existingIds, meals.length);
     meals.push(copy);
-    const savedDup = persistState();
+    const savedDup = persistState(["meals"]);
     renderMeals();
     if (savedDup.ok) toast("Repas dupliqué");
     return;
@@ -1970,7 +1984,7 @@ document.getElementById("mealList").addEventListener("click", (e) => {
   const deletedIndex = idx;
   if (editingMealId === id) editingMealId = null;
   meals.splice(idx, 1);
-  const saved = persistState();
+  const saved = persistState(["meals"]);
   renderMeals();
   restoreFocusAfterDelete(listEl, "[data-del-meal]", deletedBtnIndex, "quickMealSelect");
   toast(saved.ok ? "Repas supprimé" : "Repas retiré (non enregistré)", {
@@ -1980,7 +1994,7 @@ document.getElementById("mealList").addEventListener("click", (e) => {
       if (meals.some(m => m.id === deletedMeal.id)) return;
       const insertAt = Math.min(deletedIndex, meals.length);
       meals.splice(insertAt, 0, deletedMeal);
-      const restoredSave = persistState();
+      const restoredSave = persistState(["meals"]);
       renderMeals();
       if (restoredSave.ok) toast("Repas restauré");
     }
@@ -2050,7 +2064,7 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
     document.getElementById(id).value = "";
   });
   if (slotEl) slotEl.value = "";
-  const saved = persistState();
+  const saved = persistState(["meals"]);
   renderMeals();
   if (saved.ok) toast("Aliment hors repas ajouté");
 });
@@ -2090,7 +2104,7 @@ document.getElementById("savedFoodsWrap").addEventListener("click", (e) => {
     const delButtons = Array.from(wrapEl.querySelectorAll("[data-del-saved]"));
     const deletedIndex = delButtons.indexOf(delBtn);
     savedFoods = removeSavedFood(savedFoods, delBtn.dataset.delSaved);
-    persistState();
+    persistState(["savedFoods"]);
     renderSavedFoods();
     if (lastFoodResults.length) renderFoodSearchResults();
     restoreFocusAfterDelete(wrapEl, "[data-del-saved]", deletedIndex, "foodSearchQuery");
@@ -2257,7 +2271,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     const item = lastFoodResults[idx];
     if (!item) return;
     savedFoods = toggleFavoriteFood(savedFoods, item);
-    const saved = persistState();
+    const saved = persistState(["savedFoods"]);
     renderSavedFoods();
     const nowFav = isSavedFavorite(item);
     favBtn.classList.toggle("is-fav", nowFav);
@@ -2305,7 +2319,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     slot
   });
   savedFoods = upsertSavedFood(savedFoods, item);
-  const saved = persistState();
+  const saved = persistState(["meals", "savedFoods"]);
   renderSavedFoods();
   renderMeals();
   if (saved.ok) toast("Aliment hors repas ajouté");
@@ -2560,11 +2574,11 @@ function saveInlineMeasureEdit(id, rowEl) {
     });
     measures = nextMeasures;
     editingMeasureId = null;
-    persistState();
+    const saved = persistState(["measures"]);
     renderMeasuresTable();
     renderChart();
     renderBrandAndDashboard();
-    toast("Mesure mise à jour");
+    if (saved.ok) toast("Mesure mise à jour");
   } catch (err) {
     toast(err.message || "Valeurs invalides");
   }
@@ -2603,7 +2617,7 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
   const deletedIndex = idx;
   if (editingMeasureId === id) editingMeasureId = null;
   measures.splice(idx, 1);
-  const saved = persistState();
+  const saved = persistState(["measures"]);
   renderMeasuresTable();
   renderChart();
   renderBrandAndDashboard();
@@ -2615,7 +2629,7 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
       if (measures.some(m => m.id === deletedMeasure.id)) return;
       const insertAt = Math.min(deletedIndex, measures.length);
       measures.splice(insertAt, 0, deletedMeasure);
-      const restoredSave = persistState();
+      const restoredSave = persistState(["measures"]);
       renderMeasuresTable();
       renderChart();
       renderBrandAndDashboard();
@@ -2651,7 +2665,7 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
     }, measures.length);
     measures.push(entry);
     ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
-    const saved = persistState();
+    const saved = persistState(["measures"]);
     renderMeasuresTable();
     renderChart();
     renderBrandAndDashboard();
@@ -2715,7 +2729,7 @@ function recordExportTimestamp() {
   lastBackupIso = new Date().toISOString();
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   backupReminderSnoozed = false;
-  persistState();
+  persistState(["lastBackupIso"]);
   renderBackupMeta();
   renderBrandAndDashboard();
 }

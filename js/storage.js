@@ -297,10 +297,189 @@ export function loadDemoModeFlag() {
   return safeStorageGet(STORAGE_KEYS.demoMode) === "1";
 }
 
-export function persistAllState(state) {
+export const IDB_SYNC_DEBOUNCE_MS = 500;
+
+const ALL_PERSISTED_STATE_KEYS = [
+  "profile",
+  "dayType",
+  "metaPhase",
+  "phaseStartedAt",
+  "rotation",
+  "meals",
+  "measures",
+  "checkedSteps",
+  "savedFoods",
+  "demoMode",
+  "lastBackup"
+];
+
+const STATE_KEY_ALIASES = {
+  rotationIdx: "rotation",
+  isDemoMode: "demoMode",
+  lastBackupIso: "lastBackup"
+};
+
+const STATE_KEY_WRITERS = {
+  profile: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.profile, JSON.stringify(state.profile));
+  },
+  dayType: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.dayType, state.dayType);
+  },
+  metaPhase: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.metaPhase, state.metaPhase);
+  },
+  phaseStartedAt: (state, writeOrSkip) => {
+    if (state.phaseStartedAt && isValidCalendarDate(state.phaseStartedAt)) {
+      writeOrSkip(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
+    } else if (!isKeyQuarantined(STORAGE_KEYS.phaseStartedAt)) {
+      safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
+    }
+  },
+  rotation: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.rotation, String(state.rotationIdx));
+  },
+  meals: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.meals, JSON.stringify(state.meals));
+  },
+  measures: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.measures, JSON.stringify(state.measures));
+  },
+  checkedSteps: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
+  },
+  savedFoods: (state, writeOrSkip) => {
+    writeOrSkip(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
+  },
+  demoMode: (state, writeOrSkip) => {
+    if (state.isDemoMode) {
+      writeOrSkip(STORAGE_KEYS.demoMode, "1");
+    } else {
+      safeStorageRemove(STORAGE_KEYS.demoMode);
+    }
+  },
+  lastBackup: (state, writeOrSkip) => {
+    if (state.lastBackupIso) {
+      writeOrSkip(STORAGE_KEYS.lastBackup, state.lastBackupIso);
+    } else {
+      safeStorageRemove(STORAGE_KEYS.lastBackup);
+    }
+  }
+};
+
+let cachedIdb = null;
+let cachedIdbPromise = null;
+let cachedIdbFactory = null;
+let idbSyncTimer = null;
+let pendingIdbSnapshot = null;
+let pendingIdbPromise = null;
+let pendingIdbResolve = null;
+let idbSyncGeneration = 0;
+
+function clearCachedIdb(dbToClose = null) {
+  const target = dbToClose || cachedIdb;
+  if (!dbToClose || cachedIdb === dbToClose) {
+    cachedIdb = null;
+    cachedIdbPromise = null;
+    cachedIdbFactory = null;
+  }
+  if (target && typeof target.close === "function") {
+    try {
+      target.close();
+    } catch (_) {}
+  }
+}
+
+function buildIdbSnapshot(state) {
+  // Never store tokens or passphrases in IndexedDB backup mirror
+  return {
+    profile: state.profile,
+    dayType: state.dayType,
+    metaPhase: state.metaPhase,
+    phaseStartedAt: state.phaseStartedAt || "",
+    rotationIdx: state.rotationIdx,
+    meals: state.meals,
+    measures: state.measures,
+    checkedSteps: state.checkedSteps,
+    savedFoods: state.savedFoods || [],
+    lastBackupIso: state.lastBackupIso || ""
+  };
+}
+
+function scheduleIdbSync(snapshot, delayMs = IDB_SYNC_DEBOUNCE_MS) {
+  pendingIdbSnapshot = snapshot;
+  if (!pendingIdbPromise) {
+    pendingIdbPromise = new Promise((resolve) => {
+      pendingIdbResolve = resolve;
+    });
+  }
+  if (idbSyncTimer !== null) {
+    clearTimeout(idbSyncTimer);
+  }
+  idbSyncTimer = setTimeout(() => {
+    idbSyncTimer = null;
+    flushPendingIdbSync();
+  }, delayMs);
+  return pendingIdbPromise;
+}
+
+export function cancelPendingIdbSync() {
+  idbSyncGeneration++;
+  if (idbSyncTimer !== null) {
+    clearTimeout(idbSyncTimer);
+    idbSyncTimer = null;
+  }
+  pendingIdbSnapshot = null;
+  if (pendingIdbResolve) {
+    const res = pendingIdbResolve;
+    pendingIdbResolve = null;
+    pendingIdbPromise = null;
+    res(null);
+  }
+}
+
+export function flushPendingIdbSync() {
+  if (idbSyncTimer !== null) {
+    clearTimeout(idbSyncTimer);
+    idbSyncTimer = null;
+  }
+  if (!pendingIdbSnapshot) {
+    return Promise.resolve(false);
+  }
+  const snapshot = pendingIdbSnapshot;
+  const res = pendingIdbResolve;
+  pendingIdbSnapshot = null;
+  pendingIdbResolve = null;
+  pendingIdbPromise = null;
+  const gen = idbSyncGeneration;
+  const p = syncStateToIdb(snapshot, gen);
+  if (res) p.then(res, () => res(false));
+  return p;
+}
+
+export function persistStateKeys(state, keys) {
+  const requested = (keys === undefined || keys === null)
+    ? ALL_PERSISTED_STATE_KEYS
+    : keys;
+  const uniqueKeys = new Set();
+  for (const rawKey of requested) {
+    const canonical = STATE_KEY_ALIASES[rawKey] || rawKey;
+    if (Object.prototype.hasOwnProperty.call(STATE_KEY_WRITERS, canonical)) {
+      uniqueKeys.add(canonical);
+    }
+  }
   const failedKeys = [];
   const skippedQuarantinedKeys = [];
-
+  if (uniqueKeys.size === 0) {
+    return {
+      ok: true,
+      localStorageOk: true,
+      failedKeys,
+      skippedQuarantinedKeys,
+      idbStatus: "skipped",
+      idbPromise: Promise.resolve(null)
+    };
+  }
   const writeOrSkip = (key, value) => {
     if (isKeyQuarantined(key)) {
       skippedQuarantinedKeys.push(key);
@@ -310,29 +489,8 @@ export function persistAllState(state) {
       failedKeys.push(key);
     }
   };
-
-  writeOrSkip(STORAGE_KEYS.profile, JSON.stringify(state.profile));
-  writeOrSkip(STORAGE_KEYS.dayType, state.dayType);
-  writeOrSkip(STORAGE_KEYS.metaPhase, state.metaPhase);
-  if (state.phaseStartedAt && isValidCalendarDate(state.phaseStartedAt)) {
-    writeOrSkip(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
-  } else if (!isKeyQuarantined(STORAGE_KEYS.phaseStartedAt)) {
-    safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
-  }
-  writeOrSkip(STORAGE_KEYS.rotation, String(state.rotationIdx));
-  writeOrSkip(STORAGE_KEYS.meals, JSON.stringify(state.meals));
-  writeOrSkip(STORAGE_KEYS.measures, JSON.stringify(state.measures));
-  writeOrSkip(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
-  writeOrSkip(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
-  if (state.isDemoMode) {
-    writeOrSkip(STORAGE_KEYS.demoMode, "1");
-  } else {
-    safeStorageRemove(STORAGE_KEYS.demoMode);
-  }
-  if (state.lastBackupIso) {
-    writeOrSkip(STORAGE_KEYS.lastBackup, state.lastBackupIso);
-  } else {
-    safeStorageRemove(STORAGE_KEYS.lastBackup);
+  for (const key of uniqueKeys) {
+    STATE_KEY_WRITERS[key](state, writeOrSkip);
   }
 
   // Never store tokens or passphrases in IndexedDB backup mirror,
@@ -341,22 +499,15 @@ export function persistAllState(state) {
   let idbPromise = Promise.resolve(null);
   if (!state.isDemoMode) {
     if (hasQuarantinedKeys()) {
+      cancelPendingIdbSync();
       idbStatus = "paused";
       idbPromise = Promise.resolve(null);
+    } else if (typeof indexedDB === "undefined") {
+      idbStatus = "pending";
+      idbPromise = Promise.resolve(false);
     } else {
       idbStatus = "pending";
-      idbPromise = syncStateToIdb({
-        profile: state.profile,
-        dayType: state.dayType,
-        metaPhase: state.metaPhase,
-        phaseStartedAt: state.phaseStartedAt || "",
-        rotationIdx: state.rotationIdx,
-        meals: state.meals,
-        measures: state.measures,
-        checkedSteps: state.checkedSteps,
-        savedFoods: state.savedFoods || [],
-        lastBackupIso: state.lastBackupIso || ""
-      });
+      idbPromise = scheduleIdbSync(buildIdbSnapshot(state));
     }
   }
   const localStorageOk = failedKeys.length === 0;
@@ -370,38 +521,94 @@ export function persistAllState(state) {
   };
 }
 
+export function persistAllState(state) {
+  return persistStateKeys(state, ALL_PERSISTED_STATE_KEYS);
+}
+
 function openIdb() {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") {
-      reject(new Error("IndexedDB unavailable"));
+  if (typeof indexedDB === "undefined") {
+    clearCachedIdb();
+    return Promise.reject(new Error("IndexedDB unavailable"));
+  }
+  if (cachedIdbFactory && cachedIdbFactory !== indexedDB) {
+    cachedIdb = null;
+    cachedIdbPromise = null;
+    cachedIdbFactory = null;
+  }
+  if (cachedIdb) {
+    return Promise.resolve(cachedIdb);
+  }
+  if (cachedIdbPromise) {
+    return cachedIdbPromise;
+  }
+  const factory = indexedDB;
+  cachedIdbFactory = factory;
+  cachedIdbPromise = new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = factory.open(IDB_NAME, 1);
+    } catch (err) {
+      cachedIdbPromise = null;
+      cachedIdbFactory = null;
+      reject(err);
       return;
     }
-    const req = indexedDB.open(IDB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(IDB_STORE)) {
         db.createObjectStore(IDB_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error("IndexedDB open error"));
+    req.onsuccess = () => {
+      const db = req.result;
+      cachedIdb = db;
+      cachedIdbPromise = null;
+      db.onclose = () => {
+        if (cachedIdb === db) {
+          cachedIdb = null;
+          cachedIdbPromise = null;
+          cachedIdbFactory = null;
+        }
+      };
+      db.onversionchange = () => {
+        clearCachedIdb(db);
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedIdbPromise = null;
+      cachedIdbFactory = null;
+      reject(req.error || new Error("IndexedDB open error"));
+    };
   });
+  return cachedIdbPromise;
 }
 
-async function syncStateToIdb(snapshot) {
-  try {
-    const db = await openIdb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put(snapshot, IDB_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-    return true;
-  } catch (_) {
-    return false;
+export async function syncStateToIdb(snapshot, expectedGeneration = null) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const hadCached = Boolean(cachedIdb);
+    let db = null;
+    try {
+      db = await openIdb();
+      if (expectedGeneration !== null && expectedGeneration !== idbSyncGeneration) {
+        return false;
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(snapshot, IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("IndexedDB write error"));
+        tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+      });
+      return true;
+    } catch (_) {
+      clearCachedIdb(db);
+      if (!hadCached || attempt === 1) {
+        return false;
+      }
+    }
   }
+  return false;
 }
 
 function isLocalStateEmpty() {
@@ -482,6 +689,7 @@ export async function hydrateFromIdbIfEmpty() {
   if (hasQuarantinedKeys() || !isLocalStateEmpty()) {
     return false;
   }
+  let db = null;
   try {
     const res = await readValidatedIdbSnapshot();
     if (!res) return false;
@@ -492,6 +700,7 @@ export async function hydrateFromIdbIfEmpty() {
     writeValidatedSnapshotToLocal(res.valid, res.snap.lastBackupIso);
     return true;
   } catch (_) {
+    clearCachedIdb(db);
     return false;
   }
 }
@@ -514,19 +723,28 @@ export async function restoreFromIdbMirror() {
 }
 
 export async function clearIdbMirror() {
-  try {
-    const db = await openIdb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).delete(IDB_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-    return true;
-  } catch (_) {
-    return false;
+  cancelPendingIdbSync();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const hadCached = Boolean(cachedIdb);
+    let db = null;
+    try {
+      db = await openIdb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete(IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("IndexedDB delete error"));
+        tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+      });
+      return true;
+    } catch (_) {
+      clearCachedIdb(db);
+      if (!hadCached || attempt === 1) {
+        return false;
+      }
+    }
   }
+  return false;
 }
 
 export async function requestPersistentStorage() {
