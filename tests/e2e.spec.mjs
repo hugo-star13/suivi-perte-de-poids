@@ -64,8 +64,8 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
 
   await page.click("#bannerDemoBtn");
   await page.waitForSelector("#demoModeBanner:not(.hidden)");
-  await page.waitForSelector("#setupBanner.hidden");
-  await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  await page.waitForSelector("#setupBanner.hidden", { state: "hidden" });
+  await page.waitForSelector("#phaseSuggestionBanner.hidden", { state: "hidden" });
   assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected single-banner cap when demo and phase suggestion both qualify`);
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
@@ -154,7 +154,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   });
   page.once("dialog", (d) => d.accept());
   await page.click("#wipeDataBtn");
-  await page.waitForSelector("#setupBanner:not(.hidden)");
+  await page.waitForSelector("#setupBanner:not(.hidden)", { state: "attached" });
   await page.fill("#pasteBackupBox", backupJson);
   await page.click("#restorePasteBtn");
   const status = await page.textContent("#backupStatus");
@@ -196,10 +196,10 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   });
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector("#backupReminderBanner:not(.hidden)");
-  await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  await page.waitForSelector("#phaseSuggestionBanner.hidden", { state: "hidden" });
   assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected 1 visible banner before dismiss`);
   await page.click("#reminderDismissBtn");
-  await page.waitForSelector("#backupReminderBanner.hidden");
+  await page.waitForSelector("#backupReminderBanner.hidden", { state: "hidden" });
   await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
   assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected 1 visible banner after promoting phase suggestion`);
 
