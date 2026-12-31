@@ -179,6 +179,7 @@ def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
 
 
 def check_css_contrast(css_text: str):
+    css_text = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
     m_root = re.search(r"(?:^|\n):root\s*\{([^}]*)\}", css_text)
     assert m_root, ":root block not found in styles.css"
     light_vars = parse_css_vars(m_root.group(1))

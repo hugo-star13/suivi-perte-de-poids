@@ -86,33 +86,35 @@ function clearChartControllerState(svgEl, readoutEl, emptyMsg) {
     state.readoutEl = readoutEl || state.readoutEl || null;
   }
   if (readoutEl) {
-    readoutEl.setAttribute("aria-live", "off");
     readoutEl.textContent = emptyMsg || "";
   }
 }
 
 function setChartReadout(state, text, immediate = false) {
-  if (!state || !state.readoutEl) return;
+  if (!state || (!state.readoutEl && !state.announcerEl)) return;
   const nextText = text || "";
   const now = Date.now();
   if (state.announceTimer) {
     clearTimeout(state.announceTimer);
     state.announceTimer = null;
   }
+  const applyText = () => {
+    if (state.readoutEl) {
+      state.readoutEl.textContent = nextText;
+    }
+    if (state.announcerEl) {
+      state.announcerEl.textContent = nextText;
+    }
+    state.lastAnnounceAt = Date.now();
+  };
   if (immediate || now - state.lastAnnounceAt >= READOUT_THROTTLE_MS) {
-    state.readoutEl.setAttribute("aria-live", "polite");
-    state.readoutEl.textContent = nextText;
-    state.lastAnnounceAt = now;
+    applyText();
     return;
   }
   const delay = Math.max(16, READOUT_THROTTLE_MS - (now - state.lastAnnounceAt));
   state.announceTimer = setTimeout(() => {
     state.announceTimer = null;
-    if (state.readoutEl) {
-      state.readoutEl.setAttribute("aria-live", "polite");
-      state.readoutEl.textContent = nextText;
-      state.lastAnnounceAt = Date.now();
-    }
+    applyText();
   }, delay);
 }
 
@@ -135,7 +137,7 @@ function applyRovingTabindex(state, seriesIdx, pointIdx) {
   return series[pIdx];
 }
 
-function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, defaultPointIdx = 0 } = {}) {
+function syncChartController(svgEl, { readoutEl = null, announcerEl = null, defaultSeriesIdx = 0, defaultPointIdx = 0 } = {}) {
   if (!svgEl || typeof svgEl.querySelectorAll !== "function") {
     if (readoutEl) readoutEl.textContent = "";
     return;
@@ -159,6 +161,7 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
       activeSeriesIdx: 0,
       activePointIdx: 0,
       readoutEl: null,
+      announcerEl: null,
       lastAnnounceAt: 0,
       announceTimer: null,
       lastHoverEl: null
@@ -201,7 +204,9 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
         if (typeof targetEl.scrollIntoView === "function") {
           targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
-        setChartReadout(state, targetEl.getAttribute("aria-label") || "", false);
+        if (targetEl === curEl) {
+          setChartReadout(state, targetEl.getAttribute("aria-label") || "", false);
+        }
       }
     });
 
@@ -247,10 +252,14 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
 
   state.seriesList = seriesList;
   state.readoutEl = readoutEl;
+  state.announcerEl = announcerEl;
   state.lastHoverEl = null;
   if (!seriesList.length) {
+    if (state.announceTimer) {
+      clearTimeout(state.announceTimer);
+      state.announceTimer = null;
+    }
     if (readoutEl) {
-      readoutEl.setAttribute("aria-live", "off");
       readoutEl.textContent = "";
     }
     return;
@@ -258,7 +267,6 @@ function syncChartController(svgEl, { readoutEl = null, defaultSeriesIdx = 0, de
 
   const activeEl = applyRovingTabindex(state, defaultSeriesIdx, defaultPointIdx);
   if (readoutEl && activeEl) {
-    readoutEl.setAttribute("aria-live", "off");
     readoutEl.textContent = activeEl.getAttribute("aria-label") || "";
   }
 }
@@ -326,7 +334,7 @@ function buildCalendarDateTicks(minDate, maxDate, totalSpanDays, xForDate) {
   return filtered;
 }
 
-export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl = null, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
+export function renderWeightChart({ svgEl, legendEl, readoutEl = null, announcerEl = null, summaryEl = null, measures, measuresSorted = false, profile, selectedMetrics, range = "all" }) {
   const activeKeys = CHART_METRIC_ORDER.filter(k => selectedMetrics.has(k));
   const filtered = measures.filter(m => m && isValidCalendarDate(m.date));
   const allSeries = measuresSorted
@@ -524,7 +532,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl
         if (sIdx === 0) firstSeriesLen = rawPts.length;
         pointsSvg += rawPts.map((p, ptIdx) => {
           const label = `${p.date} · Poids brut : ${formatDec(p.val, 1)} kg · Tendance EWMA : ${formatDec(p.trendVal, 1)} kg`;
-          return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="weight" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1" /></g>`;
+          return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="weight" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle cx="${p.x}" cy="${p.y}" r="13" fill="transparent" /><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="weight-raw" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.4" fill="${meta.color}" fill-opacity="0.35" stroke="${meta.color}" stroke-opacity="0.6" stroke-width="1" /></g>`;
         }).join("");
       }
 
@@ -553,7 +561,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl
       if (sIdx === 0) firstSeriesLen = allPts.length;
       pointsSvg += allPts.map((p, ptIdx) => {
         const label = `${p.date} · ${meta.label} : ${formatDec(p.val, 1)} ${meta.unit}`;
-        return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}" /></g>`;
+        return `<g class="chart-point chart-metric-point" role="graphics-symbol" tabindex="-1" data-chart-series="${sIdx}" data-chart-index="${ptIdx}" data-chart-date="${escapeHtml(p.date)}" data-metric="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title><circle cx="${p.x}" cy="${p.y}" r="13" fill="transparent" /><circle class="chart-focus-ring" cx="${p.x}" cy="${p.y}" r="9" fill="transparent" /><circle class="chart-dot" data-series="${escapeHtml(key)}" data-date="${escapeHtml(p.date)}" cx="${p.x}" cy="${p.y}" r="3.6" fill="${meta.color}" /></g>`;
       }).join("");
     }
   });
@@ -597,6 +605,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, summaryEl
 
   syncChartController(svgEl, {
     readoutEl,
+    announcerEl,
     defaultSeriesIdx: 0,
     defaultPointIdx: Math.max(0, firstSeriesLen - 1)
   });
@@ -608,6 +617,7 @@ export function renderCalorieReport({
   legendEl,
   svgEl,
   readoutEl = null,
+  announcerEl = null,
   tableBodyEl = null,
   meals,
   profile,
@@ -987,6 +997,7 @@ export function renderCalorieReport({
 
   syncChartController(svgEl, {
     readoutEl,
+    announcerEl,
     defaultSeriesIdx: 0,
     defaultPointIdx: selIdx >= 0 ? selIdx : Math.max(0, displayDays.length - 1)
   });

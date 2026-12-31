@@ -498,7 +498,7 @@ document.addEventListener("visibilitychange", () => {
     if (logDateEl && logDateEl.value === lastKnownTodayYmd) logDateEl.value = todayNow;
     if (mDateEl && mDateEl.value === lastKnownTodayYmd) mDateEl.value = todayNow;
     lastKnownTodayYmd = todayNow;
-    markTabsDirty("dash", "log");
+    markTabsDirty("dash", "meta", "log");
     renderActiveTab(false);
   }
 });
@@ -1183,6 +1183,38 @@ function renderTab(id) {
   dirtyTabs.delete(id);
 }
 
+let tableWrapResizeTimer = null;
+
+function syncScrollableTableWraps() {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll(".table-wrap").forEach(el => {
+    const isScrollable = el.scrollWidth > el.clientWidth + 1;
+    if (isScrollable) {
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "region");
+    } else {
+      el.removeAttribute("tabindex");
+      el.removeAttribute("role");
+    }
+  });
+}
+
+function scheduleSyncScrollableTableWraps() {
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(syncScrollableTableWraps);
+  } else {
+    syncScrollableTableWraps();
+  }
+}
+
+window.addEventListener("resize", () => {
+  if (tableWrapResizeTimer) clearTimeout(tableWrapResizeTimer);
+  tableWrapResizeTimer = setTimeout(() => {
+    tableWrapResizeTimer = null;
+    syncScrollableTableWraps();
+  }, 120);
+});
+
 function renderActiveTab(force = false) {
   if (force || dirtyTabs.has(activeTab)) {
     renderTab(activeTab);
@@ -1190,6 +1222,7 @@ function renderActiveTab(force = false) {
   if (activeTab !== "dash") {
     renderShellAndBanners();
   }
+  scheduleSyncScrollableTableWraps();
 }
 
 function switchTab(id, isUserNav = true) {
@@ -1210,6 +1243,7 @@ function switchTab(id, isUserNav = true) {
   if (isUserNav) {
     scrollAppToTop();
   }
+  scheduleSyncScrollableTableWraps();
 }
 
 document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
@@ -1836,6 +1870,7 @@ function renderCalorieReport() {
     legendEl: document.getElementById("calorieChartLegend"),
     svgEl: document.getElementById("calorieChart"),
     readoutEl: document.getElementById("calorieChartReadout"),
+    announcerEl: document.getElementById("chartLiveAnnouncer"),
     tableBodyEl: document.getElementById("calorieChartTableBody"),
     meals,
     profile,
@@ -2572,6 +2607,7 @@ function renderChart() {
     svgEl: document.getElementById("weightChart"),
     legendEl: document.getElementById("chartLegend"),
     readoutEl: document.getElementById("weightChartReadout"),
+    announcerEl: document.getElementById("chartLiveAnnouncer"),
     summaryEl: document.getElementById("weightChartSummary"),
     measures: getMeasuresChronological(),
     measuresSorted: true,

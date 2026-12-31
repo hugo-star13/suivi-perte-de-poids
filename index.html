@@ -70,6 +70,7 @@
           <button class="danger" id="quarantineClearBtn" type="button">Repartir à zéro</button>
         </div>
       </div>
+      <p class="sr-only" id="chartLiveAnnouncer" role="status" aria-live="polite" aria-atomic="true"></p>
 
       <section class="tab active" id="tab-dash">
         <div class="banner" id="setupBanner">
@@ -277,7 +278,7 @@
               <h3>Répartition de base (Jour moyen)</h3>
               <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de répartition des macronutriments (jour moyen)">
                 <table role="table">
-                  <thead role="rowgroup"><tr role="row"><th role="columnheader">Macronutriment</th><th role="columnheader">Grammes / j</th><th role="columnheader">Équiv. kcal</th><th role="columnheader">Part</th></tr></thead>
+                  <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Macronutriment</th><th scope="col" role="columnheader">Grammes / j</th><th scope="col" role="columnheader">Équiv. kcal</th><th scope="col" role="columnheader">Part</th></tr></thead>
                   <tbody id="macroSplitBody" role="rowgroup"></tbody>
                 </table>
               </div>
@@ -286,7 +287,7 @@
               <h3>Adaptation cyclique (Training vs Off)</h3>
               <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau d'adaptation cyclique Training et Off">
                 <table role="table">
-                  <thead role="rowgroup"><tr role="row"><th role="columnheader">Journée</th><th role="columnheader">Déficit</th><th role="columnheader">Cible</th><th role="columnheader">P</th><th role="columnheader">L</th><th role="columnheader">G</th></tr></thead>
+                  <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Journée</th><th scope="col" role="columnheader">Déficit</th><th scope="col" role="columnheader">Cible</th><th scope="col" role="columnheader">P</th><th scope="col" role="columnheader">L</th><th scope="col" role="columnheader">G</th></tr></thead>
                   <tbody id="cyclicSplitBody" role="rowgroup"></tbody>
                 </table>
               </div>
@@ -311,7 +312,7 @@
           </div>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de la stratégie de progression métabolique">
             <table role="table">
-              <thead role="rowgroup"><tr role="row"><th role="columnheader">Phase</th><th role="columnheader">Apports</th><th role="columnheader">Déclencheur</th><th role="columnheader">Priorité</th></tr></thead>
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Phase</th><th scope="col" role="columnheader">Apports</th><th scope="col" role="columnheader">Déclencheur</th><th scope="col" role="columnheader">Priorité</th></tr></thead>
               <tbody id="metaPlanBody" role="rowgroup"></tbody>
             </table>
           </div>
@@ -403,7 +404,7 @@
           </div>
           <div class="table-wrap" style="margin-top:12px;" tabindex="0" role="region" aria-label="Tableau des repas enregistrés du jour">
             <table role="table">
-              <thead role="rowgroup"><tr role="row"><th role="columnheader">Repas</th><th role="columnheader">Kcal</th><th role="columnheader">P / L / G</th><th role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Repas</th><th scope="col" role="columnheader">Kcal</th><th scope="col" role="columnheader">P / L / G</th><th scope="col" role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
               <tbody id="mealList" role="rowgroup"></tbody>
             </table>
           </div>
@@ -494,7 +495,7 @@
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du rapport calorique">
             <svg id="calorieChart" viewBox="0 0 640 230" role="group" aria-label="Rapport graphique des apports caloriques" aria-describedby="calorieChartTableDetails"></svg>
           </div>
-          <p class="chart-readout muted nums" id="calorieChartReadout" aria-live="off" aria-atomic="true"></p>
+          <p class="chart-readout muted nums" id="calorieChartReadout"></p>
           <details class="recipe-inline" id="calorieChartTableDetails" style="margin-top:12px;border:1px solid var(--border-control);border-radius:10px;">
             <summary>
               <span>Tableau des données caloriques</span>
@@ -572,14 +573,14 @@
           <div class="chart-scroll" tabindex="0" role="region" aria-label="Zone défilable du graphique d'évolution">
             <svg id="weightChart" viewBox="0 0 640 230" role="group" aria-label="Graphique d'évolution des mesures" aria-describedby="weightChartSummary measureTable"></svg>
           </div>
-          <p class="chart-readout muted nums" id="weightChartReadout" aria-live="off" aria-atomic="true"></p>
+          <p class="chart-readout muted nums" id="weightChartReadout"></p>
           <p class="sr-only" id="weightChartSummary"></p>
         </div>
         <div class="card">
           <h3>Historique des pesées</h3>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau de l'historique des pesées">
             <table role="table">
-              <thead role="rowgroup"><tr role="row"><th role="columnheader">Date</th><th role="columnheader">Poids</th><th role="columnheader">MG %</th><th role="columnheader">Muscle %</th><th role="columnheader">Maigre (kg)</th><th role="columnheader">Eau %</th><th role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Date</th><th scope="col" role="columnheader">Poids</th><th scope="col" role="columnheader">MG %</th><th scope="col" role="columnheader">Muscle %</th><th scope="col" role="columnheader">Maigre (kg)</th><th scope="col" role="columnheader">Eau %</th><th scope="col" role="columnheader"><span class="sr-only">Action</span></th></tr></thead>
               <tbody id="measureTable" role="rowgroup"></tbody>
             </table>
           </div>
