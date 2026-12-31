@@ -26,7 +26,7 @@ jobs:
           node-version: "22"
 
       - name: Run ES module unit tests
-        run: node --test tests/logic.test.mjs
+        run: node --test tests/logic.test.mjs tests/sw.test.mjs
 
       - name: Run Playwright E2E tests (Desktop & 360px Mobile)
         run: |
