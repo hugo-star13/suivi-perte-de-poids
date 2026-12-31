@@ -654,6 +654,72 @@ function renderBrandAndDashboard() {
 // ---------------------------------------------------------------------------
 // Profile & Calculator Tab
 // ---------------------------------------------------------------------------
+const PROFILE_FIELD_IDS = [
+  "pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pStartDate",
+  "pBodyFat", "pMuscle", "pLeanMass", "pUseKatch", "pActivity",
+  "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff",
+  "pProtPerKg", "pFatPerKg"
+];
+
+let lastProfileErrorText = "";
+
+function clearProfileFormError() {
+  const errEl = document.getElementById("profileFormError");
+  PROFILE_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.removeAttribute("aria-invalid");
+    if (el.getAttribute("aria-describedby") === "profileFormError") {
+      el.removeAttribute("aria-describedby");
+    }
+  });
+  if (errEl) {
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+  }
+  lastProfileErrorText = "";
+}
+
+function showProfileFormError(err, forceAnnounce = false) {
+  const errEl = document.getElementById("profileFormError");
+  const message = err && err.message ? String(err.message) : "Profil invalide.";
+  const fieldId = err && err.fieldId ? err.fieldId : null;
+
+  PROFILE_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === fieldId) {
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", "profileFormError");
+    } else {
+      el.removeAttribute("aria-invalid");
+      if (el.getAttribute("aria-describedby") === "profileFormError") {
+        el.removeAttribute("aria-describedby");
+      }
+    }
+  });
+
+  if (errEl) {
+    const wasHidden = errEl.classList.contains("hidden");
+    if (forceAnnounce || wasHidden || message !== lastProfileErrorText) {
+      errEl.textContent = message;
+      errEl.classList.remove("hidden");
+      lastProfileErrorText = message;
+    }
+  }
+}
+
+function restoreFocusAfterDelete(containerEl, itemSelector, deletedIndex, fallbackId) {
+  const remaining = containerEl ? Array.from(containerEl.querySelectorAll(itemSelector)) : [];
+  if (remaining.length > 0) {
+    const targetIdx = Math.min(Math.max(0, deletedIndex), remaining.length - 1);
+    remaining[targetIdx].focus();
+    return;
+  }
+  const fallback = fallbackId ? document.getElementById(fallbackId) : null;
+  if (fallback) fallback.focus();
+}
+
 function fillProfileForm(prof) {
   document.getElementById("pSex").value = prof.sex;
   document.getElementById("pAge").value = prof.age === null ? "" : prof.age;
@@ -672,7 +738,7 @@ function fillProfileForm(prof) {
   document.getElementById("pDeficitOff").value = prof.deficitOff;
   document.getElementById("pProtPerKg").value = prof.protPerKg;
   document.getElementById("pFatPerKg").value = prof.fatPerKg;
-  document.getElementById("profileFormError").classList.add("hidden");
+  clearProfileFormError();
   profileFormDirty = false;
 }
 
@@ -766,24 +832,22 @@ function renderCalculatorPreview(prof) {
 
 function updateLiveCalculatorPreview(isUserInput = false) {
   if (isUserInput) profileFormDirty = true;
-  const errEl = document.getElementById("profileFormError");
   const raw = readProfileForm(false);
   if (raw.age === null && raw.heightCm === null && raw.weightKg === null && raw.targetWeightKg === null) {
-    errEl.classList.add("hidden");
+    clearProfileFormError();
     renderCalculatorPreview(DEFAULT_PROFILE);
     return;
   }
   try {
     const candidate = validateProfile(raw, false);
-    errEl.classList.add("hidden");
+    clearProfileFormError();
     renderCalculatorPreview(candidate);
   } catch (err) {
-    errEl.textContent = err.message;
-    errEl.classList.remove("hidden");
+    showProfileFormError(err, false);
   }
 }
 
-["pSex", "pAge", "pHeight", "pWeight", "pTargetWeight", "pStartDate", "pBodyFat", "pMuscle", "pLeanMass", "pUseKatch", "pActivity", "pTdeeOverride", "pTrainDays", "pDeficitTrain", "pDeficitOff", "pProtPerKg", "pFatPerKg"]
+PROFILE_FIELD_IDS
   .forEach(id => {
     const el = document.getElementById(id);
     el.addEventListener("input", () => updateLiveCalculatorPreview(true));
@@ -806,7 +870,6 @@ document.getElementById("useLastWeightBtn").addEventListener("click", () => {
 });
 
 document.getElementById("saveProfileBtn").addEventListener("click", () => {
-  const errEl = document.getElementById("profileFormError");
   try {
     const nextProfile = validateProfile(readProfileForm(true), true);
     let clearedDemo = false;
@@ -834,7 +897,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     userInteractedOnStartup = true;
     profileFormDirty = false;
     profile = nextProfile;
-    errEl.classList.add("hidden");
+    clearProfileFormError();
     closeWelcomeModal(false);
     persistState();
     renderBrandAndDashboard();
@@ -851,8 +914,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     renderChart();
     toast("Profil enregistré et appliqué");
   } catch (err) {
-    errEl.textContent = err.message;
-    errEl.classList.remove("hidden");
+    showProfileFormError(err, true);
     toast(err.message);
   }
 });
@@ -1535,6 +1597,7 @@ function renderCalorieReport() {
     statsEl: document.getElementById("calPeriodStats"),
     legendEl: document.getElementById("calorieChartLegend"),
     svgEl: document.getElementById("calorieChart"),
+    tableBodyEl: document.getElementById("calorieChartTableBody"),
     meals,
     profile,
     dayType,
@@ -1573,12 +1636,16 @@ document.getElementById("logDate").addEventListener("change", renderMeals);
 document.getElementById("mealList").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-del-meal]");
   if (!btn) return;
+  const listEl = document.getElementById("mealList");
+  const delButtons = Array.from(listEl.querySelectorAll("[data-del-meal]"));
+  const deletedIndex = delButtons.indexOf(btn);
   const id = btn.dataset.delMeal;
   const before = meals.length;
   meals = meals.filter(m => m.id !== id);
   if (meals.length === before) return;
   persistState();
   renderMeals();
+  restoreFocusAfterDelete(listEl, "[data-del-meal]", deletedIndex, "quickMealSelect");
 });
 
 document.getElementById("addMealBtn").addEventListener("click", () => {
@@ -1651,9 +1718,10 @@ function renderSavedFoods() {
     const key = foodIdentityKey(item);
     const baseRefUnit = item.units && item.units[0] ? item.units[0].metricUnit : "g";
     const starHtml = item.favorite ? `<span aria-hidden="true">★ </span>` : "";
-    const ariaLbl = `Charger ${item.name}${item.favorite ? " (favori)" : ""}`;
+    const favSrHtml = item.favorite ? `<span class="sr-only"> (favori)</span>` : "";
+    const titleTxt = `Charger ${item.name}${item.favorite ? " (favori)" : ""}`;
     return `<span class="saved-food-chip">
-      <button class="chip-load" type="button" data-load-saved="${escapeHtml(key)}" aria-label="${escapeHtml(ariaLbl)}" title="${escapeHtml(ariaLbl)}">${starHtml}${escapeHtml(item.name)} <span class="muted nums">${Math.round(item.kcal100)} kcal/100 ${escapeHtml(baseRefUnit)}</span></button>
+      <button class="chip-load" type="button" data-load-saved="${escapeHtml(key)}" title="${escapeHtml(titleTxt)}">${starHtml}${escapeHtml(item.name)} <span class="muted nums">${Math.round(item.kcal100)} kcal/100 ${escapeHtml(baseRefUnit)}</span>${favSrHtml}</button>
       <button class="chip-del" type="button" data-del-saved="${escapeHtml(key)}" aria-label="Retirer ${escapeHtml(item.name)}">✕</button>
     </span>`;
   }).join("")}</div>`;
@@ -1662,10 +1730,14 @@ function renderSavedFoods() {
 document.getElementById("savedFoodsWrap").addEventListener("click", (e) => {
   const delBtn = e.target.closest("[data-del-saved]");
   if (delBtn) {
+    const wrapEl = document.getElementById("savedFoodsWrap");
+    const delButtons = Array.from(wrapEl.querySelectorAll("[data-del-saved]"));
+    const deletedIndex = delButtons.indexOf(delBtn);
     savedFoods = removeSavedFood(savedFoods, delBtn.dataset.delSaved);
     persistState();
     renderSavedFoods();
     if (lastFoodResults.length) renderFoodSearchResults();
+    restoreFocusAfterDelete(wrapEl, "[data-del-saved]", deletedIndex, "foodSearchQuery");
     return;
   }
   const loadBtn = e.target.closest("[data-load-saved]");
@@ -2011,6 +2083,7 @@ function renderChart() {
   renderWeightChart({
     svgEl: document.getElementById("weightChart"),
     legendEl: document.getElementById("chartLegend"),
+    summaryEl: document.getElementById("weightChartSummary"),
     measures,
     profile,
     selectedMetrics,
@@ -2067,6 +2140,9 @@ document.querySelectorAll("#chartMetricPills .pill").forEach(p => {
 document.getElementById("measureTable").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-del-measure]");
   if (!btn) return;
+  const tableEl = document.getElementById("measureTable");
+  const delButtons = Array.from(tableEl.querySelectorAll("[data-del-measure]"));
+  const deletedIndex = delButtons.indexOf(btn);
   const id = btn.dataset.delMeasure;
   const before = measures.length;
   measures = measures.filter(m => m.id !== id);
@@ -2075,6 +2151,7 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
   renderMeasuresTable();
   renderChart();
   renderBrandAndDashboard();
+  restoreFocusAfterDelete(tableEl, "[data-del-measure]", deletedIndex, "mWeight");
   toast("Mesure supprimée");
 });
 

@@ -82,41 +82,49 @@ export function getActivePhase(phaseId) {
   return META_PHASES[phaseId] || META_PHASES.s1_s3;
 }
 
+function profileValidationError(message, fieldId = null) {
+  const err = new Error(message);
+  if (fieldId) err.fieldId = fieldId;
+  return err;
+}
+
 export function validateProfile(raw, requireConfiguredFlag = false) {
-  if (!raw || typeof raw !== "object") throw new Error("Profil invalide.");
+  if (!raw || typeof raw !== "object") throw profileValidationError("Profil invalide.");
   const sex = raw.sex === "female" ? "female" : raw.sex === "male" ? "male" : null;
-  if (!sex) throw new Error("Sexe invalide.");
+  if (!sex) throw profileValidationError("Sexe invalide.", "pSex");
   const mustHaveBio = Boolean(requireConfiguredFlag || raw.configured);
 
-  const ageRaw = parseOptionalBound(raw.age, 14, 100, "Âge (ans)");
-  const heightRaw = parseOptionalBound(raw.heightCm, 120, 240, "Taille (cm)");
-  const weightKg = parseOptionalBound(raw.weightKg, 30, 300, "Poids (kg)");
-  const targetWeightKg = parseOptionalBound(raw.targetWeightKg, 30, 300, "Poids cible (kg)");
+  const ageRaw = parseOptionalBound(raw.age, 14, 100, "Âge (ans)", "pAge");
+  const heightRaw = parseOptionalBound(raw.heightCm, 120, 240, "Taille (cm)", "pHeight");
+  const weightKg = parseOptionalBound(raw.weightKg, 30, 300, "Poids (kg)", "pWeight");
+  const targetWeightKg = parseOptionalBound(raw.targetWeightKg, 30, 300, "Poids cible (kg)", "pTargetWeight");
 
   if (mustHaveBio) {
-    if (ageRaw === null) throw new Error("Âge requis (14–100 ans).");
-    if (heightRaw === null) throw new Error("Taille requise (120–240 cm).");
-    if (weightKg === null) throw new Error("Poids actuel requis (30–300 kg).");
-    if (targetWeightKg === null) throw new Error("Poids cible requis (30–300 kg).");
+    if (ageRaw === null) throw profileValidationError("Âge requis (14–100 ans).", "pAge");
+    if (heightRaw === null) throw profileValidationError("Taille requise (120–240 cm).", "pHeight");
+    if (weightKg === null) throw profileValidationError("Poids actuel requis (30–300 kg).", "pWeight");
+    if (targetWeightKg === null) throw profileValidationError("Poids cible requis (30–300 kg).", "pTargetWeight");
   }
 
-  const bodyFatPct = parseOptionalBound(raw.bodyFatPct, 3, 65, "Masse grasse (%)");
-  const musclePct = parseOptionalBound(raw.musclePct, 5, 95, "Masse musculaire (%)");
+  const bodyFatPct = parseOptionalBound(raw.bodyFatPct, 3, 65, "Masse grasse (%)", "pBodyFat");
+  const musclePct = parseOptionalBound(raw.musclePct, 5, 95, "Masse musculaire (%)", "pMuscle");
 
-  const leanMassKg = parseOptionalBound(raw.leanMassKg, 20, 200, "Masse maigre (kg)");
+  const leanMassKg = parseOptionalBound(raw.leanMassKg, 20, 200, "Masse maigre (kg)", "pLeanMass");
   if (leanMassKg !== null && weightKg !== null && leanMassKg >= weightKg) {
-    throw new Error("Masse maigre hors bornes (20–200 kg, inférieure au poids).");
+    throw profileValidationError("Masse maigre hors bornes (20–200 kg, inférieure au poids).", "pLeanMass");
   }
 
   const activity = Number(raw.activity);
-  if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) throw new Error("Niveau d'activité invalide.");
+  if (!VALID_ACTIVITIES.some(v => Math.abs(v - activity) < 0.0001)) {
+    throw profileValidationError("Niveau d'activité invalide.", "pActivity");
+  }
 
-  const tdeeRaw = parseOptionalBound(raw.tdeeOverride, 1000, 7000, "TDEE manuel (kcal)");
+  const tdeeRaw = parseOptionalBound(raw.tdeeOverride, 1000, 7000, "TDEE manuel (kcal)", "pTdeeOverride");
   const tdeeOverride = tdeeRaw === null ? null : Math.round(tdeeRaw);
 
   const trainDays = Number(raw.trainDays);
   if (!Number.isFinite(trainDays) || trainDays < 0 || trainDays > 7 || !Number.isInteger(trainDays)) {
-    throw new Error("Séances/semaine invalides (0–7).");
+    throw profileValidationError("Séances/semaine invalides (0–7).", "pTrainDays");
   }
 
   let legacyTrain = DEFAULT_PROFILE.deficitTrain;
@@ -125,10 +133,10 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
     const baseDef = Number(raw.deficit);
     const delta = Number(raw.cycleDelta || 0);
     if (!Number.isFinite(baseDef) || baseDef < 0 || baseDef > 1200) {
-      throw new Error("Déficit hors bornes (0–1200 kcal).");
+      throw profileValidationError("Déficit hors bornes (0–1200 kcal).", "pDeficitTrain");
     }
     if (!Number.isFinite(delta) || delta < 0 || delta > 300) {
-      throw new Error("Modulation hors bornes (0–300 kcal).");
+      throw profileValidationError("Modulation hors bornes (0–300 kcal).", "pDeficitOff");
     }
     legacyTrain = Math.max(0, Math.min(1200, Math.round(baseDef - delta)));
     legacyOff = Math.max(0, Math.min(1200, Math.round(baseDef + delta)));
@@ -139,21 +147,25 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
   const deficitTrain = hasDefTrain ? Number(raw.deficitTrain) : legacyTrain;
   const deficitOff = hasDefOff ? Number(raw.deficitOff) : legacyOff;
   if (!Number.isFinite(deficitTrain) || deficitTrain < 0 || deficitTrain > 1200) {
-    throw new Error("Déficit Jour Training hors bornes (0–1200 kcal).");
+    throw profileValidationError("Déficit Jour Training hors bornes (0–1200 kcal).", "pDeficitTrain");
   }
   if (!Number.isFinite(deficitOff) || deficitOff < 0 || deficitOff > 1200) {
-    throw new Error("Déficit Jour Off hors bornes (0–1200 kcal).");
+    throw profileValidationError("Déficit Jour Off hors bornes (0–1200 kcal).", "pDeficitOff");
   }
 
   const protPerKg = Number(raw.protPerKg);
-  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8) throw new Error("Protéines hors bornes (1,2–2,8 g/kg).");
+  if (!Number.isFinite(protPerKg) || protPerKg < 1.2 || protPerKg > 2.8) {
+    throw profileValidationError("Protéines hors bornes (1,2–2,8 g/kg).", "pProtPerKg");
+  }
   const fatPerKg = Number(raw.fatPerKg);
-  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) throw new Error("Lipides hors bornes (0,5–1,5 g/kg).");
+  if (!Number.isFinite(fatPerKg) || fatPerKg < 0.5 || fatPerKg > 1.5) {
+    throw profileValidationError("Lipides hors bornes (0,5–1,5 g/kg).", "pFatPerKg");
+  }
 
   let startDate = null;
   if (raw.startDate !== undefined && raw.startDate !== null && String(raw.startDate).trim() !== "") {
     const cleanStart = String(raw.startDate).trim();
-    if (!isValidCalendarDate(cleanStart)) throw new Error("Date de début du plan invalide.");
+    if (!isValidCalendarDate(cleanStart)) throw profileValidationError("Date de début du plan invalide.", "pStartDate");
     startDate = cleanStart;
   }
 
