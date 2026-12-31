@@ -2761,6 +2761,7 @@ function applyBackupObject(obj) {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   clearQuarantinedKeys({ removeCorruptValues: false });
   const persistRes = persistState();
+  flushPendingIdbSync();
   closeWelcomeModal(true);
   markAllTabsDirty();
   renderActiveTab(true);
