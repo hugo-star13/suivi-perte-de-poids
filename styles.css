@@ -4,10 +4,10 @@
   --surface-2: #edf0f4;
   --text: #111827;
   --muted: #5b6472;
-  --border: #dde3ec;
+  --border: #767e8a;
   --accent: #0f766e;
   --accent-soft: #ccfbf1;
-  --protein: #15803d;
+  --protein: #166534;
   --fat: #9a4607;
   --carb: #1d4ed8;
   --danger: #b91c1c;
@@ -21,7 +21,7 @@
   --surface-2: #21262d;
   --text: #f0f6fc;
   --muted: #8b949e;
-  --border: #30363d;
+  --border: #6e7681;
   --accent: #2dd4bf;
   --accent-soft: #134e4a;
   --protein: #4ade80;
@@ -37,7 +37,7 @@
     --surface-2: #21262d;
     --text: #f0f6fc;
     --muted: #8b949e;
-    --border: #30363d;
+    --border: #6e7681;
     --accent: #2dd4bf;
     --accent-soft: #134e4a;
     --protein: #4ade80;
