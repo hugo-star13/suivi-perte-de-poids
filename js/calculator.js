@@ -483,7 +483,7 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   return {
     bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
     deficit: avgDeficit, deficitTrain: trainDeficitEff, deficitOff: offDeficitEff,
-    kcalAvg, baseKcalAvg, calcKcal, phase,
+    kcalTrain, kcalOff, kcalAvg, baseKcalAvg, calcKcal, phase,
     p, l, g: gAvg, pPct, lPct, gPct,
     trainDays: prof.trainDays, offDays,
     avg, train, off
