@@ -180,6 +180,16 @@ function formatStorageKeyLabels(keys) {
   return Array.from(new Set(keys.map(k => STORAGE_KEY_LABELS[k] || k))).join(", ");
 }
 
+function scrollAppToTop() {
+  if (typeof window !== "undefined") {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  const mainEl = typeof document !== "undefined" ? document.querySelector("main") : null;
+  if (mainEl && typeof mainEl.scrollTo === "function") {
+    mainEl.scrollTo({ top: 0, behavior: "instant" });
+  }
+}
+
 function renderStorageHealthBanners() {
   const errBanner = document.getElementById("storageErrorBanner");
   const errTxt = document.getElementById("storageErrorTxt");
@@ -195,7 +205,7 @@ function renderStorageHealthBanners() {
       errTxt.innerHTML = "<strong>Miroir local indisponible :</strong> la copie de secours interne n'a pas pu être mise à jour. Exportez une sauvegarde JSON par précaution.";
     }
     if (wasHidden && hasErr && typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "instant" });
+      scrollAppToTop();
     }
   }
 
@@ -212,7 +222,7 @@ function renderStorageHealthBanners() {
         : " Une copie brute a été mise en quarantaine.";
       qTxt.innerHTML = `<strong>Données locales endommagées (${names}) :</strong> la sauvegarde automatique est mise en pause sur ces éléments pour éviter toute perte.${storageNote} Choisissez une action de récupération ci-dessous.`;
       if (wasHidden && typeof window !== "undefined") {
-        window.scrollTo({ top: 0, behavior: "instant" });
+        scrollAppToTop();
       }
     }
   }
@@ -953,8 +963,8 @@ function renderCalculatorPreview(prof) {
     document.getElementById("calcDeficit").textContent = "—";
     document.getElementById("calcDeficitSub").textContent = "—";
     document.getElementById("calcKcalAvg").textContent = "—";
-    const emptyRow4 = `<tr><td colspan="4" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
-    const emptyRow6 = `<tr><td colspan="6" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
+    const emptyRow4 = `<tr role="row"><td role="cell" colspan="4" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
+    const emptyRow6 = `<tr role="row"><td role="cell" colspan="6" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
     document.getElementById("macroSplitBody").innerHTML = emptyRow4;
     document.getElementById("cyclicSplitBody").innerHTML = emptyRow6;
     document.getElementById("metaPlanBody").innerHTML = emptyRow4;
@@ -972,17 +982,17 @@ function renderCalculatorPreview(prof) {
   document.getElementById("calcKcalAvg").textContent = `${formatInt(calc.kcalAvg)} kcal`;
 
   document.getElementById("macroSplitBody").innerHTML = `
-    <tr><td><strong>Protéines</strong></td><td class="nums">${calc.p} g</td><td class="nums">${formatInt(calc.p * 4)} kcal</td><td class="nums">${calc.pPct} %</td></tr>
-    <tr><td><strong>Lipides</strong></td><td class="nums">${calc.l} g</td><td class="nums">${formatInt(calc.l * 9)} kcal</td><td class="nums">${calc.lPct} %</td></tr>
-    <tr><td><strong>Glucides</strong></td><td class="nums">${calc.g} g</td><td class="nums">${formatInt(calc.g * 4)} kcal</td><td class="nums">${calc.gPct} %</td></tr>
-    <tr><td><strong>Total calculé</strong></td><td class="nums">—</td><td class="nums"><strong>${formatInt(calc.calcKcal)} kcal</strong></td><td class="nums">100 %</td></tr>
-    <tr><td><strong>Arrondi opérationnel</strong></td><td class="nums">—</td><td class="nums"><strong>${formatInt(calc.kcalAvg)} kcal</strong></td><td class="nums">Cible</td></tr>
+    <tr role="row"><td role="cell" data-label="Macronutriment"><strong>Protéines</strong></td><td role="cell" data-label="Grammes / j" class="nums">${calc.p} g</td><td role="cell" data-label="Équiv. kcal" class="nums">${formatInt(calc.p * 4)} kcal</td><td role="cell" data-label="Part" class="nums">${calc.pPct} %</td></tr>
+    <tr role="row"><td role="cell" data-label="Macronutriment"><strong>Lipides</strong></td><td role="cell" data-label="Grammes / j" class="nums">${calc.l} g</td><td role="cell" data-label="Équiv. kcal" class="nums">${formatInt(calc.l * 9)} kcal</td><td role="cell" data-label="Part" class="nums">${calc.lPct} %</td></tr>
+    <tr role="row"><td role="cell" data-label="Macronutriment"><strong>Glucides</strong></td><td role="cell" data-label="Grammes / j" class="nums">${calc.g} g</td><td role="cell" data-label="Équiv. kcal" class="nums">${formatInt(calc.g * 4)} kcal</td><td role="cell" data-label="Part" class="nums">${calc.gPct} %</td></tr>
+    <tr role="row"><td role="cell" data-label="Macronutriment"><strong>Total calculé</strong></td><td role="cell" data-label="Grammes / j" class="nums">—</td><td role="cell" data-label="Équiv. kcal" class="nums"><strong>${formatInt(calc.calcKcal)} kcal</strong></td><td role="cell" data-label="Part" class="nums">100 %</td></tr>
+    <tr role="row"><td role="cell" data-label="Macronutriment"><strong>Arrondi opérationnel</strong></td><td role="cell" data-label="Grammes / j" class="nums">—</td><td role="cell" data-label="Équiv. kcal" class="nums"><strong>${formatInt(calc.kcalAvg)} kcal</strong></td><td role="cell" data-label="Part" class="nums">Cible</td></tr>
   `;
 
   document.getElementById("cyclicSplitBody").innerHTML = `
-    <tr><td><strong>Jour moyen</strong></td><td class="nums">-${formatInt(calc.avg.deficit)}</td><td class="nums">${formatInt(calc.avg.kcal)} kcal</td><td class="nums">${calc.avg.p} g</td><td class="nums">${calc.avg.l} g</td><td class="nums">${calc.avg.g} g</td></tr>
-    <tr><td><strong>Training (${calc.trainDays}×/sem)</strong></td><td class="nums">-${formatInt(calc.train.deficit)}</td><td class="nums">${formatInt(calc.train.kcal)} kcal</td><td class="nums">${calc.train.p} g</td><td class="nums">${calc.train.l} g</td><td class="nums">${calc.train.g} g</td></tr>
-    <tr><td><strong>Off (${calc.offDays}×/sem)</strong></td><td class="nums">-${formatInt(calc.off.deficit)}</td><td class="nums">${formatInt(calc.off.kcal)} kcal</td><td class="nums">${calc.off.p} g</td><td class="nums">${calc.off.l} g</td><td class="nums">${calc.off.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Jour moyen</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.avg.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.avg.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.avg.p} g</td><td role="cell" data-label="L" class="nums">${calc.avg.l} g</td><td role="cell" data-label="G" class="nums">${calc.avg.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Training (${calc.trainDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.train.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.train.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.train.p} g</td><td role="cell" data-label="L" class="nums">${calc.train.l} g</td><td role="cell" data-label="G" class="nums">${calc.train.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Off (${calc.offDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.off.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.off.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.off.p} g</td><td role="cell" data-label="L" class="nums">${calc.off.l} g</td><td role="cell" data-label="G" class="nums">${calc.off.g} g</td></tr>
   `;
 
   const midWeight = (prof.weightKg + prof.targetWeightKg) / 2;
@@ -996,11 +1006,11 @@ function renderCalculatorPreview(prof) {
   const activeBadge = (id) => metaPhase === id ? ' <span class="recipe-badge accent">Actif</span>' : "";
 
   document.getElementById("metaPlanBody").innerHTML = `
-    <tr${rowCls("s1_s3")}><td><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</td><td class="nums">${formatInt(baseAvg)} kcal/j</td><td>Départ</td><td>Filtrer les variations d'eau initiales, tendance lissée (EWMA) 14 j</td></tr>
-    <tr${rowCls("plateau1")}><td><strong>Plateau 1</strong>${activeBadge("plateau1")}</td><td class="nums">-150 à -200 kcal/j (≈ ${formatInt(plateau1Kcal)} kcal)</td><td>14–21 j sans baisse moyenne</td><td>Prélever sur glucides/lipides, garder ${calc.p} g P intouchables</td></tr>
-    <tr${rowCls("plateau2")}><td><strong>Plateau 2 (Plancher)</strong>${activeBadge("plateau2")}</td><td class="nums">-150 kcal max</td><td>Vers mi-parcours (~${formatDec(midWeight, 1)} kg)</td><td>Plancher estimé ~${formatInt(floorLow)}–${formatInt(floorHigh)} kcal/j</td></tr>
-    <tr${rowCls("diet_break")}><td><strong>Diet break (S8–S10)</strong>${activeBadge("diet_break")}</td><td class="nums">${formatInt(breakLow)}–${formatInt(breakHigh)} kcal/j</td><td>Fatigue / chute du NEAT ou des perfs</td><td>7–14 j à maintenance</td></tr>
-    <tr${rowCls("reverse")}><td><strong>Reverse Exit</strong>${activeBadge("reverse")}</td><td class="nums">+150 à +200 kcal/sem</td><td>Objectif atteint (${formatDec(prof.targetWeightKg, 1)} kg)</td><td>Remontée progressive en glucides vers maintenance</td></tr>
+    <tr${rowCls("s1_s3")} role="row"><td role="cell" data-label="Phase"><span><strong>S1–S3 (Stabilisation)</strong>${activeBadge("s1_s3")}</span></td><td role="cell" data-label="Apports" class="nums">${formatInt(baseAvg)} kcal/j</td><td role="cell" data-label="Déclencheur">Départ</td><td role="cell" data-label="Priorité">Filtrer les variations d'eau initiales, tendance lissée (EWMA) 14 j</td></tr>
+    <tr${rowCls("plateau1")} role="row"><td role="cell" data-label="Phase"><span><strong>Plateau 1</strong>${activeBadge("plateau1")}</span></td><td role="cell" data-label="Apports" class="nums">-150 à -200 kcal/j (≈ ${formatInt(plateau1Kcal)} kcal)</td><td role="cell" data-label="Déclencheur">14–21 j sans baisse moyenne</td><td role="cell" data-label="Priorité">Prélever sur glucides/lipides, garder ${calc.p} g P intouchables</td></tr>
+    <tr${rowCls("plateau2")} role="row"><td role="cell" data-label="Phase"><span><strong>Plateau 2 (Plancher)</strong>${activeBadge("plateau2")}</span></td><td role="cell" data-label="Apports" class="nums">-150 kcal max</td><td role="cell" data-label="Déclencheur">Vers mi-parcours (~${formatDec(midWeight, 1)} kg)</td><td role="cell" data-label="Priorité">Plancher estimé ~${formatInt(floorLow)}–${formatInt(floorHigh)} kcal/j</td></tr>
+    <tr${rowCls("diet_break")} role="row"><td role="cell" data-label="Phase"><span><strong>Diet break (S8–S10)</strong>${activeBadge("diet_break")}</span></td><td role="cell" data-label="Apports" class="nums">${formatInt(breakLow)}–${formatInt(breakHigh)} kcal/j</td><td role="cell" data-label="Déclencheur">Fatigue / chute du NEAT ou des perfs</td><td role="cell" data-label="Priorité">7–14 j à maintenance</td></tr>
+    <tr${rowCls("reverse")} role="row"><td role="cell" data-label="Phase"><span><strong>Reverse Exit</strong>${activeBadge("reverse")}</span></td><td role="cell" data-label="Apports" class="nums">+150 à +200 kcal/sem</td><td role="cell" data-label="Déclencheur">Objectif atteint (${formatDec(prof.targetWeightKg, 1)} kg)</td><td role="cell" data-label="Priorité">Remontée progressive en glucides vers maintenance</td></tr>
   `;
 }
 
@@ -1196,6 +1206,9 @@ function switchTab(id, isUserNav = true) {
   });
   if (dirtyTabs.has(id)) {
     renderTab(id);
+  }
+  if (isUserNav) {
+    scrollAppToTop();
   }
 }
 
@@ -1841,8 +1854,8 @@ function buildSlotOptionsHtml(selectedSlot = "") {
 
 function renderMealRowHtml(m) {
   if (editingMealId === m.id) {
-    return `<tr class="inline-edit-row" data-edit-meal-row="${escapeHtml(m.id)}">
-      <td colspan="4">
+    return `<tr class="inline-edit-row" role="row" data-edit-meal-row="${escapeHtml(m.id)}">
+      <td role="cell" colspan="4">
         <div class="inline-edit-grid">
           <div class="inline-edit-field wide">
             <label>Nom du repas</label>
@@ -1878,11 +1891,11 @@ function renderMealRowHtml(m) {
   }
   const tagCls = m.source === "plan" ? "plan" : "extra";
   const tagLbl = m.source === "plan" ? "Plan" : "Hors repas";
-  return `<tr>
-    <td>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></td>
-    <td class="nums">${formatInt(m.kcal)}</td>
-    <td class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
-    <td>
+  return `<tr role="row">
+    <td role="cell" data-label="Repas"><span>${escapeHtml(m.name)} <span class="meal-tag ${tagCls}">${tagLbl}</span></span></td>
+    <td role="cell" data-label="Kcal" class="nums">${formatInt(m.kcal)}</td>
+    <td role="cell" data-label="P / L / G" class="nums">${Math.round(m.p || 0)}P / ${Math.round(m.l || 0)}L / ${Math.round(m.g || 0)}G</td>
+    <td role="cell" data-label="Action">
       <div class="row-actions">
         <button class="row-btn" type="button" data-edit-meal="${escapeHtml(m.id)}" aria-label="Modifier le repas" title="Modifier">✎</button>
         <button class="row-btn" type="button" data-dup-meal="${escapeHtml(m.id)}" aria-label="Dupliquer le repas" title="Dupliquer">⧉</button>
@@ -1902,7 +1915,7 @@ function renderMeals() {
   }
   if (!dayMeals.length) {
     document.getElementById("mealList").innerHTML =
-      `<tr><td colspan="4" class="muted" style="text-align:center;padding:16px;">Aucun repas enregistré pour le ${escapeHtml(selYmd)}.</td></tr>`;
+      `<tr role="row"><td role="cell" colspan="4" class="muted" style="text-align:center;padding:16px;">Aucun repas enregistré pour le ${escapeHtml(selYmd)}.</td></tr>`;
   } else {
     const groups = [...MEAL_SLOT_ORDER, ""];
     const rowsHtml = [];
@@ -1914,8 +1927,8 @@ function renderMeals() {
       const subP = slotMeals.reduce((s, x) => s + (x.p || 0), 0);
       const subL = slotMeals.reduce((s, x) => s + (x.l || 0), 0);
       const subG = slotMeals.reduce((s, x) => s + (x.g || 0), 0);
-      rowsHtml.push(`<tr class="meal-slot-header" data-slot-group="${escapeHtml(slotKey || "unassigned")}">
-        <td colspan="4">
+      rowsHtml.push(`<tr class="meal-slot-header" role="row" data-slot-group="${escapeHtml(slotKey || "unassigned")}">
+        <td role="cell" colspan="4">
           <div class="meal-slot-header-inner">
             <span>${escapeHtml(slotLabel)}</span>
             <span class="nums">${formatInt(subKcal)} kcal · ${Math.round(subP)}P / ${Math.round(subL)}L / ${Math.round(subG)}G</span>
@@ -2487,8 +2500,8 @@ function renderMeasureSummary() {
 
 function renderMeasureRowHtml(m) {
   if (editingMeasureId === m.id) {
-    return `<tr class="inline-edit-row" data-edit-measure-row="${escapeHtml(m.id)}">
-      <td colspan="7">
+    return `<tr class="inline-edit-row" role="row" data-edit-measure-row="${escapeHtml(m.id)}">
+      <td role="cell" colspan="7">
         <div class="inline-edit-grid">
           <div class="inline-edit-field">
             <label>Date</label>
@@ -2524,14 +2537,14 @@ function renderMeasureRowHtml(m) {
   }
   const leanVal = getMeasureLeanKg(m);
   const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
-  return `<tr>
-    <td class="nums">${escapeHtml(m.date)}</td>
-    <td class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
-    <td class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
-    <td class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
-    <td class="nums">${lean}</td>
-    <td class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
-    <td>
+  return `<tr role="row">
+    <td role="cell" data-label="Date" class="nums">${escapeHtml(m.date)}</td>
+    <td role="cell" data-label="Poids" class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
+    <td role="cell" data-label="MG %" class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
+    <td role="cell" data-label="Muscle %" class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
+    <td role="cell" data-label="Maigre (kg)" class="nums">${lean}</td>
+    <td role="cell" data-label="Eau %" class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
+    <td role="cell" data-label="Action">
       <div class="row-actions">
         <button class="row-btn" type="button" data-edit-measure="${escapeHtml(m.id)}" aria-label="Modifier la mesure" title="Modifier">✎</button>
         <button class="del-btn" type="button" data-del-measure="${escapeHtml(m.id)}" aria-label="Supprimer la mesure" title="Supprimer">✕</button>
@@ -2548,7 +2561,7 @@ function renderMeasuresTable() {
   }
   if (!sorted.length) {
     document.getElementById("measureTable").innerHTML =
-      `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
+      `<tr role="row"><td role="cell" colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
   } else {
     document.getElementById("measureTable").innerHTML = sorted.map(renderMeasureRowHtml).join("");
   }
@@ -3100,7 +3113,7 @@ async function initAppState() {
     toast("Données restaurées depuis le miroir local");
   }
   if (hasQuarantinedKeys() && typeof window !== "undefined") {
-    const scrollTop = () => window.scrollTo({ top: 0, behavior: "instant" });
+    const scrollTop = () => scrollAppToTop();
     if (document.readyState === "complete") {
       requestAnimationFrame(scrollTop);
     } else {

@@ -757,7 +757,7 @@ export function renderCalorieReport({
       title: "Rapport graphique des apports caloriques"
     });
     if (tableBodyEl) {
-      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré.</td></tr>`;
+      tableBodyEl.innerHTML = `<tr role="row"><td role="cell" colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré.</td></tr>`;
     }
     return;
   }
@@ -767,7 +767,7 @@ export function renderCalorieReport({
       title: "Rapport graphique des apports caloriques"
     });
     if (tableBodyEl) {
-      tableBodyEl.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré sur cette période.</td></tr>`;
+      tableBodyEl.innerHTML = `<tr role="row"><td role="cell" colspan="5" class="muted" style="text-align:center;padding:12px;">Aucun repas enregistré sur cette période.</td></tr>`;
     }
     return;
   }
@@ -958,12 +958,12 @@ export function renderCalorieReport({
       const rollEntry = rollingByDate.get(d.date);
       const rollVal = rollEntry ? Math.round(rollEntry.avg) : rollByDate.get(d.date);
       const dateCell = d.date === selYmd ? `<strong>${escapeHtml(d.date)}</strong>` : escapeHtml(d.date);
-      return `<tr>
-        <td class="nums">${dateCell}</td>
-        <td class="nums">${d.hasLogs ? formatInt(d.plan) : "—"}</td>
-        <td class="nums">${d.hasLogs ? formatInt(d.extra) : "—"}</td>
-        <td class="nums">${d.hasLogs ? `<strong>${formatInt(total)}</strong>` : "—"}</td>
-        <td class="nums">${rollVal !== undefined ? `${formatInt(rollVal)} kcal` : "—"}</td>
+      return `<tr role="row">
+        <td role="cell" data-label="Date" class="nums">${dateCell}</td>
+        <td role="cell" data-label="Plan (kcal)" class="nums">${d.hasLogs ? formatInt(d.plan) : "—"}</td>
+        <td role="cell" data-label="Hors repas (kcal)" class="nums">${d.hasLogs ? formatInt(d.extra) : "—"}</td>
+        <td role="cell" data-label="Total (kcal)" class="nums">${d.hasLogs ? `<strong>${formatInt(total)}</strong>` : "—"}</td>
+        <td role="cell" data-label="Moy. mobile 7 j" class="nums">${rollVal !== undefined ? `${formatInt(rollVal)} kcal` : "—"}</td>
       </tr>`;
     }).join("");
   }
