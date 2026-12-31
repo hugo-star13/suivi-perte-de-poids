@@ -51,6 +51,22 @@
     </header>
 
     <main>
+      <div class="banner danger hidden" id="storageErrorBanner" role="alert">
+        <p id="storageErrorTxt"><strong>Enregistrement local impossible :</strong> vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.</p>
+        <div class="pill-row" style="margin:0;">
+          <button class="action" id="storageErrorExportBtn" type="button">⬇ Exporter en JSON</button>
+        </div>
+      </div>
+
+      <div class="banner warn hidden" id="quarantineRecoveryBanner" role="alert">
+        <p id="quarantineRecoveryTxt"><strong>Données locales endommagées détectées :</strong> la sauvegarde automatique est mise en pause sur les éléments concernés afin de préserver vos données brutes.</p>
+        <div class="pill-row" style="margin:0;">
+          <button class="action" id="quarantineRestoreIdbBtn" type="button">↺ Restaurer (miroir local)</button>
+          <button class="secondary" id="quarantineExportRawBtn" type="button">⬇ Exporter les données brutes</button>
+          <button class="danger" id="quarantineClearBtn" type="button">Repartir à zéro</button>
+        </div>
+      </div>
+
       <section class="tab active" id="tab-dash">
         <div class="banner" id="setupBanner">
           <p>Aucun profil chargé. Restaurez une sauvegarde <strong>.json</strong> ou renseignez vos mensurations dans le Calculateur.</p>

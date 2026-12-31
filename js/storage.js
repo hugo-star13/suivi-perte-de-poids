@@ -65,6 +65,108 @@ const IDB_NAME = "suivi_poids_db";
 const IDB_STORE = "kv";
 const IDB_KEY = "snapshot_v1";
 
+export const QUARANTINE_PREFIX = "seche_quarantine_";
+
+const QUARANTINE_PROTECTED_KEYS = new Set([
+  STORAGE_KEYS.profile,
+  STORAGE_KEYS.meals,
+  STORAGE_KEYS.measures,
+  STORAGE_KEYS.checkedSteps,
+  STORAGE_KEYS.savedFoods
+]);
+
+const quarantinedEntries = new Map();
+
+function findExistingQuarantineBackupKey(key, raw) {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const prefix = `${QUARANTINE_PREFIX}${key}_`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix) && localStorage.getItem(k) === raw) {
+        return k;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+export function quarantineCorruptKey(key, raw) {
+  if (!QUARANTINE_PROTECTED_KEYS.has(key)) return null;
+  const existing = quarantinedEntries.get(key);
+  if (existing && existing.raw === raw) {
+    return existing;
+  }
+  const reusedKey = findExistingQuarantineBackupKey(key, raw);
+  const backupKey = reusedKey || `${QUARANTINE_PREFIX}${key}_${Date.now()}`;
+  const storedInLocal = reusedKey ? true : safeStorageSet(backupKey, raw);
+  const entry = {
+    key,
+    raw,
+    backupKey: storedInLocal ? backupKey : null,
+    detectedAt: new Date().toISOString(),
+    storedInLocal
+  };
+  quarantinedEntries.set(key, entry);
+  return entry;
+}
+
+export function isKeyQuarantined(key) {
+  return quarantinedEntries.has(key);
+}
+
+export function hasQuarantinedKeys() {
+  return quarantinedEntries.size > 0;
+}
+
+export function getQuarantinedEntries() {
+  return Array.from(quarantinedEntries.values()).map(entry => ({ ...entry }));
+}
+
+export function resetQuarantineState() {
+  quarantinedEntries.clear();
+}
+
+export function clearAllQuarantineStorageKeys() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const toRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(QUARANTINE_PREFIX)) toRemove.push(k);
+    }
+    toRemove.forEach(safeStorageRemove);
+  } catch (_) {}
+}
+
+export function clearQuarantinedKeys(options = {}) {
+  const { removeCorruptValues = false } = options;
+  const entries = getQuarantinedEntries();
+  entries.forEach(entry => {
+    if (entry.backupKey) safeStorageRemove(entry.backupKey);
+    if (removeCorruptValues) safeStorageRemove(entry.key);
+  });
+  clearAllQuarantineStorageKeys();
+  quarantinedEntries.clear();
+  return entries.map(e => e.key);
+}
+
+export function buildQuarantineExportObject() {
+  return {
+    app: "plan-alimentaire-seche-quarantine",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: getQuarantinedEntries()
+      .filter(entry => QUARANTINE_PROTECTED_KEYS.has(entry.key))
+      .map(entry => ({
+        key: entry.key,
+        detectedAt: entry.detectedAt,
+        backupKey: entry.backupKey,
+        raw: entry.raw
+      }))
+  };
+}
+
 export function safeStorageGet(key) {
   try {
     if (typeof localStorage === "undefined") return null;
@@ -74,13 +176,16 @@ export function safeStorageGet(key) {
   }
 }
 
-export function safeStorageGetJson(key, fallback) {
+export function safeStorageGetJson(key, fallback, options = {}) {
   const raw = safeStorageGet(key);
   if (raw === null) return fallback;
   try {
     const parsed = JSON.parse(raw);
     return parsed === null || parsed === undefined ? fallback : parsed;
   } catch (_) {
+    if (options.quarantine !== false && QUARANTINE_PROTECTED_KEYS.has(key)) {
+      quarantineCorruptKey(key, raw);
+    }
     return fallback;
   }
 }
@@ -178,44 +283,77 @@ export function loadDemoModeFlag() {
 }
 
 export function persistAllState(state) {
-  safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(state.profile));
-  safeStorageSet(STORAGE_KEYS.dayType, state.dayType);
-  safeStorageSet(STORAGE_KEYS.metaPhase, state.metaPhase);
+  const failedKeys = [];
+  const skippedQuarantinedKeys = [];
+
+  const writeOrSkip = (key, value) => {
+    if (isKeyQuarantined(key)) {
+      skippedQuarantinedKeys.push(key);
+      return;
+    }
+    if (!safeStorageSet(key, value)) {
+      failedKeys.push(key);
+    }
+  };
+
+  writeOrSkip(STORAGE_KEYS.profile, JSON.stringify(state.profile));
+  writeOrSkip(STORAGE_KEYS.dayType, state.dayType);
+  writeOrSkip(STORAGE_KEYS.metaPhase, state.metaPhase);
   if (state.phaseStartedAt && isValidCalendarDate(state.phaseStartedAt)) {
-    safeStorageSet(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
-  } else {
+    writeOrSkip(STORAGE_KEYS.phaseStartedAt, state.phaseStartedAt);
+  } else if (!isKeyQuarantined(STORAGE_KEYS.phaseStartedAt)) {
     safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
   }
-  safeStorageSet(STORAGE_KEYS.rotation, String(state.rotationIdx));
-  safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(state.meals));
-  safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(state.measures));
-  safeStorageSet(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
-  safeStorageSet(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
+  writeOrSkip(STORAGE_KEYS.rotation, String(state.rotationIdx));
+  writeOrSkip(STORAGE_KEYS.meals, JSON.stringify(state.meals));
+  writeOrSkip(STORAGE_KEYS.measures, JSON.stringify(state.measures));
+  writeOrSkip(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
+  writeOrSkip(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
   if (state.isDemoMode) {
-    safeStorageSet(STORAGE_KEYS.demoMode, "1");
+    writeOrSkip(STORAGE_KEYS.demoMode, "1");
   } else {
     safeStorageRemove(STORAGE_KEYS.demoMode);
   }
   if (state.lastBackupIso) {
-    safeStorageSet(STORAGE_KEYS.lastBackup, state.lastBackupIso);
+    writeOrSkip(STORAGE_KEYS.lastBackup, state.lastBackupIso);
   } else {
     safeStorageRemove(STORAGE_KEYS.lastBackup);
   }
-  // Never store tokens or passphrases in IndexedDB backup mirror
+
+  // Never store tokens or passphrases in IndexedDB backup mirror,
+  // and pause IDB mirror updates while quarantined keys await recovery.
+  let idbStatus = "skipped";
+  let idbPromise = Promise.resolve(null);
   if (!state.isDemoMode) {
-    syncStateToIdb({
-      profile: state.profile,
-      dayType: state.dayType,
-      metaPhase: state.metaPhase,
-      phaseStartedAt: state.phaseStartedAt || "",
-      rotationIdx: state.rotationIdx,
-      meals: state.meals,
-      measures: state.measures,
-      checkedSteps: state.checkedSteps,
-      savedFoods: state.savedFoods || [],
-      lastBackupIso: state.lastBackupIso || ""
-    });
+    if (hasQuarantinedKeys()) {
+      idbStatus = "paused";
+      idbPromise = Promise.resolve(null);
+    } else {
+      idbStatus = "pending";
+      idbPromise = syncStateToIdb({
+        profile: state.profile,
+        dayType: state.dayType,
+        metaPhase: state.metaPhase,
+        phaseStartedAt: state.phaseStartedAt || "",
+        rotationIdx: state.rotationIdx,
+        meals: state.meals,
+        measures: state.measures,
+        checkedSteps: state.checkedSteps,
+        savedFoods: state.savedFoods || [],
+        lastBackupIso: state.lastBackupIso || ""
+      });
+    }
   }
+
+  const localStorageOk = failedKeys.length === 0;
+  return {
+    ok: localStorageOk,
+    localStorageOk,
+    failedKeys,
+    skippedQuarantinedKeys,
+    idbStatus,
+    idbPromise
+  };
 }
 
 function openIdb() {
@@ -253,11 +391,13 @@ export async function syncStateToIdb(snapshot) {
 }
 
 function isLocalStateEmpty() {
+  if (hasQuarantinedKeys()) return false;
   const curProfile = loadInitialProfile();
   const curMeals = loadInitialMeals();
   const curMeasures = loadInitialMeasures();
   const curSaved = loadInitialSavedFoods();
   return (
+    !hasQuarantinedKeys() &&
     !curProfile.configured &&
     curMeals.length === 0 &&
     curMeasures.length === 0 &&
@@ -268,61 +408,94 @@ function isLocalStateEmpty() {
   );
 }
 
+async function readValidatedIdbSnapshot() {
+  const db = await openIdb();
+  const snap = await new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, "readonly");
+    const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  if (!snap || typeof snap !== "object") return null;
+  const hasData = Boolean(
+    (snap.profile && snap.profile.configured) ||
+    (Array.isArray(snap.meals) && snap.meals.length > 0) ||
+    (Array.isArray(snap.measures) && snap.measures.length > 0) ||
+    (Array.isArray(snap.savedFoods) && snap.savedFoods.length > 0)
+  );
+  if (!hasData) return null;
+  const valid = validateBackupObject({
+    app: "plan-alimentaire-seche",
+    version: 2,
+    exportedAt: snap.lastBackupIso || "",
+    data: {
+      profile: snap.profile || DEFAULT_PROFILE,
+      dayType: snap.dayType || "avg",
+      metaPhase: snap.metaPhase || "s1_s3",
+      phaseStartedAt: snap.phaseStartedAt || "",
+      rotationIdx: Number(snap.rotationIdx || 0),
+      meals: Array.isArray(snap.meals) ? snap.meals : [],
+      measures: Array.isArray(snap.measures) ? snap.measures : [],
+      checkedSteps: snap.checkedSteps || {},
+      savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : []
+    }
+  }, DEFAULT_PROFILE, "avg");
+  return { snap, valid };
+}
+
+function writeValidatedSnapshotToLocal(valid, lastBackupIso) {
+  const failedKeys = [];
+  const trySet = (key, value) => {
+    if (!safeStorageSet(key, value)) failedKeys.push(key);
+  };
+  trySet(STORAGE_KEYS.profile, JSON.stringify(valid.profile));
+  trySet(STORAGE_KEYS.dayType, valid.dayType);
+  trySet(STORAGE_KEYS.metaPhase, valid.metaPhase);
+  if (valid.phaseStartedAt) trySet(STORAGE_KEYS.phaseStartedAt, valid.phaseStartedAt);
+  else safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
+  trySet(STORAGE_KEYS.rotation, String(valid.rotationIdx));
+  trySet(STORAGE_KEYS.meals, JSON.stringify(valid.meals));
+  trySet(STORAGE_KEYS.measures, JSON.stringify(valid.measures));
+  trySet(STORAGE_KEYS.checkedSteps, JSON.stringify(valid.checkedSteps));
+  trySet(STORAGE_KEYS.savedFoods, JSON.stringify(valid.savedFoods));
+  if (lastBackupIso) trySet(STORAGE_KEYS.lastBackup, lastBackupIso);
+  else safeStorageRemove(STORAGE_KEYS.lastBackup);
+  return failedKeys;
+}
+
 export async function hydrateFromIdbIfEmpty() {
-  if (!isLocalStateEmpty()) {
+  if (hasQuarantinedKeys() || !isLocalStateEmpty()) {
     return false;
   }
   try {
-    const db = await openIdb();
-    const snap = await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    if (!snap || typeof snap !== "object") return false;
-    const hasData = Boolean(
-      (snap.profile && snap.profile.configured) ||
-      (Array.isArray(snap.meals) && snap.meals.length > 0) ||
-      (Array.isArray(snap.measures) && snap.measures.length > 0) ||
-      (Array.isArray(snap.savedFoods) && snap.savedFoods.length > 0)
-    );
-    if (!hasData) return false;
-    const valid = validateBackupObject({
-      app: "plan-alimentaire-seche",
-      version: 2,
-      exportedAt: snap.lastBackupIso || "",
-      data: {
-        profile: snap.profile || DEFAULT_PROFILE,
-        dayType: snap.dayType || "avg",
-        metaPhase: snap.metaPhase || "s1_s3",
-        phaseStartedAt: snap.phaseStartedAt || "",
-        rotationIdx: Number(snap.rotationIdx || 0),
-        meals: Array.isArray(snap.meals) ? snap.meals : [],
-        measures: Array.isArray(snap.measures) ? snap.measures : [],
-        checkedSteps: snap.checkedSteps || {},
-        savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : []
-      }
-    }, DEFAULT_PROFILE, "avg");
-    // Re-check after async IDB read so user actions during startup are never clobbered
-    if (!isLocalStateEmpty()) {
+    const res = await readValidatedIdbSnapshot();
+    if (!res) return false;
+    // Re-check after async IDB read so user actions or quarantine during startup are never clobbered
+    if (hasQuarantinedKeys() || !isLocalStateEmpty()) {
       return false;
     }
-    safeStorageSet(STORAGE_KEYS.profile, JSON.stringify(valid.profile));
-    safeStorageSet(STORAGE_KEYS.dayType, valid.dayType);
-    safeStorageSet(STORAGE_KEYS.metaPhase, valid.metaPhase);
-    if (valid.phaseStartedAt) safeStorageSet(STORAGE_KEYS.phaseStartedAt, valid.phaseStartedAt);
-    else safeStorageRemove(STORAGE_KEYS.phaseStartedAt);
-    safeStorageSet(STORAGE_KEYS.rotation, String(valid.rotationIdx));
-    safeStorageSet(STORAGE_KEYS.meals, JSON.stringify(valid.meals));
-    safeStorageSet(STORAGE_KEYS.measures, JSON.stringify(valid.measures));
-    safeStorageSet(STORAGE_KEYS.checkedSteps, JSON.stringify(valid.checkedSteps));
-    safeStorageSet(STORAGE_KEYS.savedFoods, JSON.stringify(valid.savedFoods));
-    if (snap.lastBackupIso) safeStorageSet(STORAGE_KEYS.lastBackup, snap.lastBackupIso);
+    writeValidatedSnapshotToLocal(res.valid, res.snap.lastBackupIso);
     return true;
   } catch (_) {
     return false;
+  }
+}
+
+export async function restoreFromIdbMirror() {
+  try {
+    const res = await readValidatedIdbSnapshot();
+    if (!res) return { ok: false, reason: "empty", failedKeys: [] };
+    clearQuarantinedKeys({ removeCorruptValues: false });
+    const failedKeys = writeValidatedSnapshotToLocal(res.valid, res.snap.lastBackupIso);
+    return {
+      ok: true,
+      writeOk: failedKeys.length === 0,
+      failedKeys,
+      restored: res.valid
+    };
+  } catch (_) {
+    return { ok: false, reason: "error", failedKeys: [] };
   }
 }
 

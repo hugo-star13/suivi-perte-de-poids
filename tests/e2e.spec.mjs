@@ -158,6 +158,78 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const status = await page.textContent("#backupStatus");
   assert.match(status, /Restauré \(1 repas, 1 mesure\)/, `[${label}] unexpected restore status: ${status}`);
 
+  // 9. Meal delete undo toast restores meal and calorie totals
+  await page.click(`[data-tab="log"] >> visible=true`);
+  await page.click("#quickAddMealBtn");
+  const mealRowsBeforeDel = await page.locator("#mealList [data-del-meal]").count();
+  const kcalBeforeDel = await page.textContent("#kcalSummary");
+  await page.locator("#mealList [data-del-meal]").first().click();
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), mealRowsBeforeDel - 1, `[${label}] expected meal row removed`);
+  await page.waitForSelector("#toast.show .toast-action");
+  assert.equal((await page.textContent("#toast .toast-action")).trim(), "Annuler", `[${label}] expected Annuler button in meal undo toast`);
+  await page.click("#toast .toast-action");
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), mealRowsBeforeDel, `[${label}] expected meal row restored after undo`);
+  assert.equal(await page.textContent("#kcalSummary"), kcalBeforeDel, `[${label}] expected calorie summary restored after undo`);
+
+  // 10. Measure delete undo toast restores measure, chart, and dashboard KPIs
+  await page.click(`[data-tab="measures"] >> visible=true`);
+  const measRowsBeforeDel = await page.locator("#measureTable [data-del-measure]").count();
+  const summaryBeforeDel = await page.textContent("#measureSummaryGrid");
+  await page.locator("#measureTable [data-del-measure]").first().click();
+  assert.equal(await page.locator("#measureTable [data-del-measure]").count(), measRowsBeforeDel - 1, `[${label}] expected measure row removed`);
+  await page.waitForSelector("#toast.show .toast-action");
+  assert.equal((await page.textContent("#toast .toast-action")).trim(), "Annuler", `[${label}] expected Annuler button in measure undo toast`);
+  await page.click("#toast .toast-action");
+  assert.equal(await page.locator("#measureTable [data-del-measure]").count(), measRowsBeforeDel, `[${label}] expected measure row restored after undo`);
+  assert.equal(await page.textContent("#measureSummaryGrid"), summaryBeforeDel, `[${label}] expected measure summary restored after undo`);
+
+  // 11. Simulated QuotaExceededError suppresses success toast and shows persistent storage error banner with JSON export
+  await page.click(`[data-tab="log"] >> visible=true`);
+  await page.evaluate(() => {
+    window.__origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () {
+      const err = new DOMException("Quota exceeded", "QuotaExceededError");
+      throw err;
+    };
+  });
+  await page.click("#quickAddMealBtn");
+  await page.waitForSelector("#storageErrorBanner:not(.hidden)");
+  const toastTextAfterQuota = (await page.textContent("#toast")).trim();
+  assert.ok(!toastTextAfterQuota.includes("Repas du plan ajouté"), `[${label}] false success toast shown under QuotaExceededError: ${toastTextAfterQuota}`);
+  const [emergencyDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.click("#storageErrorExportBtn")
+  ]);
+  assert.match(emergencyDownload.suggestedFilename(), /^suivi_poids_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected emergency export filename`);
+  await page.evaluate(() => {
+    if (window.__origSetItem) Storage.prototype.setItem = window.__origSetItem;
+  });
+
+  // 12. Corrupt JSON in seche_meals triggers quarantine recovery banner, preserves raw value, and restores from IndexedDB mirror
+  // First ensure a valid non-demo backup is persisted to IndexedDB mirror
+  await page.click(`[data-tab="backup"] >> visible=true`);
+  await page.fill("#pasteBackupBox", backupJson);
+  page.once("dialog", (d) => d.accept());
+  await page.click("#restorePasteBtn");
+  await page.waitForTimeout(250);
+  const corruptPayload = '[{"id":"corrupt_1","name":"Cassé"';
+  await page.evaluate((raw) => {
+    localStorage.setItem("seche_meals", raw);
+  }, corruptPayload);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#quarantineRecoveryBanner:not(.hidden)");
+  const preservedRaw = await page.evaluate(() => localStorage.getItem("seche_meals"));
+  assert.equal(preservedRaw, corruptPayload, `[${label}] corrupt seche_meals was overwritten on load`);
+  const [quarantineDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.click("#quarantineExportRawBtn")
+  ]);
+  assert.match(quarantineDownload.suggestedFilename(), /^suivi_poids_quarantaine_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected quarantine export filename`);
+  await page.click("#quarantineRestoreIdbBtn");
+  await page.waitForSelector("#quarantineRecoveryBanner", { state: "hidden" });
+  const restoredMealsJson = await page.evaluate(() => localStorage.getItem("seche_meals"));
+  assert.ok(restoredMealsJson && restoredMealsJson.includes("Repas test"), `[${label}] expected meals restored from IndexedDB mirror`);
+
   assert.deepEqual(errors, [], `[${label}] unexpected errors:\n${errors.join("\n")}`);
   await ctx.close();
   console.log(`E2E ${label}: OK`);
@@ -166,7 +238,10 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
 const { server, url } = await startStaticServer();
 let browser;
 try {
-  browser = await chromium.launch();
+  const launchOpts = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+    : {};
+  browser = await chromium.launch(launchOpts);
   await runViewportChecks(browser, url, { width: 1280, height: 800 }, "Desktop 1280x800");
   await runViewportChecks(browser, url, { width: 360, height: 800 }, "Mobile 360x800");
 } finally {

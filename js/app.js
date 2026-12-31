@@ -67,11 +67,18 @@ import {
   loadDemoModeFlag,
   persistAllState,
   hydrateFromIdbIfEmpty,
+  restoreFromIdbMirror,
   clearIdbMirror,
   requestPersistentStorage,
   buildBackupObject,
   validateBackupObject,
-  shouldRemindBackup
+  shouldRemindBackup,
+  hasQuarantinedKeys,
+  getQuarantinedEntries,
+  buildQuarantineExportObject,
+  clearQuarantinedKeys,
+  clearAllQuarantineStorageKeys,
+  resetQuarantineState
 } from "./storage.js";
 import {
   CHART_METRICS,
@@ -126,21 +133,160 @@ function getStateSnapshot() {
   };
 }
 
+let persistSeq = 0;
+const storageHealth = {
+  localFailed: false,
+  failedKeys: [],
+  idbFailed: false
+};
+
+const STORAGE_KEY_LABELS = {
+  [STORAGE_KEYS.profile]: "Profil",
+  [STORAGE_KEYS.meals]: "Journal des repas",
+  [STORAGE_KEYS.measures]: "Mesures et pesées",
+  [STORAGE_KEYS.checkedSteps]: "Checklist batch",
+  [STORAGE_KEYS.savedFoods]: "Aliments favoris"
+};
+
+function formatStorageKeyLabels(keys) {
+  return Array.from(new Set(keys.map(k => STORAGE_KEY_LABELS[k] || k))).join(", ");
+}
+
+function renderStorageHealthBanners() {
+  const errBanner = document.getElementById("storageErrorBanner");
+  const errTxt = document.getElementById("storageErrorTxt");
+  if (errBanner && errTxt) {
+    const wasHidden = errBanner.classList.contains("hidden");
+    const hasErr = storageHealth.localFailed || storageHealth.idbFailed;
+    errBanner.classList.toggle("hidden", !hasErr);
+    if (storageHealth.localFailed && storageHealth.idbFailed) {
+      errTxt.innerHTML = "<strong>Enregistrement local et miroir interne impossibles :</strong> le stockage du navigateur est plein ou restreint. Vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.";
+    } else if (storageHealth.localFailed) {
+      errTxt.innerHTML = "<strong>Enregistrement local impossible :</strong> le stockage du navigateur est plein ou restreint. Vos modifications récentes ne sont conservées qu'en mémoire. Exportez une sauvegarde JSON avant de fermer cet onglet.";
+    } else if (storageHealth.idbFailed) {
+      errTxt.innerHTML = "<strong>Miroir local indisponible :</strong> la copie de secours interne n'a pas pu être mise à jour. Exportez une sauvegarde JSON par précaution.";
+    }
+    if (wasHidden && hasErr && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }
+
+  const qBanner = document.getElementById("quarantineRecoveryBanner");
+  const qTxt = document.getElementById("quarantineRecoveryTxt");
+  if (qBanner && qTxt) {
+    const wasHidden = qBanner.classList.contains("hidden");
+    const entries = getQuarantinedEntries();
+    qBanner.classList.toggle("hidden", entries.length === 0);
+    if (entries.length > 0) {
+      const names = escapeHtml(formatStorageKeyLabels(entries.map(e => e.key)));
+      const storageNote = entries.some(e => !e.storedInLocal)
+        ? " Les données brutes sont conservées en mémoire car le stockage est plein."
+        : " Une copie brute a été mise en quarantaine.";
+      qTxt.innerHTML = `<strong>Données locales endommagées (${names}) :</strong> la sauvegarde automatique est mise en pause sur ces éléments pour éviter toute perte.${storageNote} Choisissez une action de récupération ci-dessous.`;
+      if (wasHidden && typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    }
+  }
+}
+
 function persistState() {
-  persistAllState(getStateSnapshot());
+  const seq = ++persistSeq;
+  const health = persistAllState(getStateSnapshot());
+  storageHealth.localFailed = !health.localStorageOk;
+  storageHealth.failedKeys = health.failedKeys;
+  renderStorageHealthBanners();
+  if (health.idbStatus === "pending" && health.idbPromise) {
+    health.idbPromise.then((idbOk) => {
+      if (seq !== persistSeq) return;
+      storageHealth.idbFailed = idbOk === false;
+      renderStorageHealthBanners();
+    });
+  } else if (health.idbStatus === "skipped") {
+    storageHealth.idbFailed = false;
+    renderStorageHealthBanners();
+  }
+  return health;
 }
 
 // ---------------------------------------------------------------------------
 // Toast & Clipboard
 // ---------------------------------------------------------------------------
 let toastTimer = null;
-function toast(msg) {
+let toastCleanupTimer = null;
+let activeToastAction = null;
+
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastCleanupTimer) {
+    clearTimeout(toastCleanupTimer);
+    toastCleanupTimer = null;
+  }
+  activeToastAction = null;
+  if (!el) return;
+  el.classList.remove("show", "has-action");
+  const btn = el.querySelector(".toast-action");
+  if (btn) btn.disabled = true;
+  toastCleanupTimer = setTimeout(() => {
+    toastCleanupTimer = null;
+    if (!el.classList.contains("show")) {
+      el.textContent = "";
+    }
+  }, 220);
+}
+
+function toast(msg, options = {}) {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = msg;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastCleanupTimer) {
+    clearTimeout(toastCleanupTimer);
+    toastCleanupTimer = null;
+  }
+  activeToastAction = null;
+  el.textContent = "";
+  const msgSpan = document.createElement("span");
+  msgSpan.className = "toast-msg";
+  msgSpan.textContent = msg;
+  el.appendChild(msgSpan);
+
+  const hasAction = Boolean(options && options.actionLabel && typeof options.onAction === "function");
+  if (hasAction) {
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "toast-action";
+    actionBtn.textContent = options.actionLabel;
+    const onAction = options.onAction;
+    activeToastAction = onAction;
+    actionBtn.addEventListener("click", () => {
+      if (activeToastAction !== onAction) return;
+      hideToast();
+      onAction();
+    });
+    actionBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        hideToast();
+      }
+    });
+    el.appendChild(actionBtn);
+    el.classList.add("has-action");
+  } else {
+    el.classList.remove("has-action");
+  }
+
   el.classList.add("show");
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  const duration = typeof options.durationMs === "number"
+    ? options.durationMs
+    : (hasAction ? 5000 : 2200);
+  toastTimer = setTimeout(hideToast, duration);
 }
 
 async function copyText(text, okMsg) {
@@ -402,7 +548,7 @@ function loadDemoData() {
   isDemoMode = true;
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  const saved = persistState();
   closeWelcomeModal(false);
   syncPhasePills();
   fillProfileForm(profile);
@@ -418,7 +564,7 @@ function loadDemoData() {
   switchTab("dash");
   const clearBtn = document.getElementById("clearDemoBtn");
   if (clearBtn) clearBtn.focus();
-  toast("Données de démonstration fictives chargées");
+  if (saved.ok) toast("Données de démonstration fictives chargées");
 }
 
 function clearDemoData(confirmNeeded = true) {
@@ -438,7 +584,7 @@ function clearDemoData(confirmNeeded = true) {
   isDemoMode = false;
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  const saved = persistState();
   syncPhasePills();
   fillProfileForm(profile);
   renderCalculatorPreview(profile);
@@ -450,7 +596,7 @@ function clearDemoData(confirmNeeded = true) {
   renderMeasuresTable();
   renderChart();
   renderBackupMeta();
-  toast("Données de démonstration effacées");
+  if (saved.ok) toast("Données de démonstration effacées");
 }
 
 // ---------------------------------------------------------------------------
@@ -832,7 +978,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     profile = nextProfile;
     errEl.classList.add("hidden");
     closeWelcomeModal(false);
-    persistState();
+    const saved = persistState();
     renderBrandAndDashboard();
     renderCalculatorPreview(profile);
     if (clearedDemo) {
@@ -845,7 +991,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     renderMeals();
     renderMeasureSummary();
     renderChart();
-    toast("Profil enregistré et appliqué");
+    if (saved.ok) toast("Profil enregistré et appliqué");
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
@@ -873,7 +1019,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   profile = { ...DEFAULT_PROFILE };
   fillProfileForm(profile);
-  persistState();
+  const saved = persistState();
   renderBrandAndDashboard();
   renderCalculatorPreview(profile);
   if (clearedDemo) {
@@ -886,7 +1032,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
   renderMeals();
   renderMeasureSummary();
   renderChart();
-  toast("Profil réinitialisé");
+  if (saved.ok) toast("Profil réinitialisé");
 });
 
 // ---------------------------------------------------------------------------
@@ -1000,14 +1146,14 @@ function setMetaPhase(phaseId) {
     safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   }
   metaPhase = phaseId;
-  persistState();
+  const saved = persistState();
   syncPhasePills();
   renderBrandAndDashboard();
   updateLiveCalculatorPreview();
   renderMenu();
   renderQuickMealSelect();
   renderMeals();
-  toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
+  if (saved.ok) toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
 }
 
 document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", (e) => {
@@ -1033,9 +1179,9 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   if (!isValidCalendarDate(val)) return;
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  const saved = persistState();
   renderPhaseTimelineAndSuggestion();
-  toast("Date de début de phase mise à jour");
+  if (saved.ok) toast("Date de début de phase mise à jour");
 });
 
 ["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
@@ -1373,10 +1519,10 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 });
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
-  persistState();
+  const saved = persistState();
   renderMenu();
   renderQuickMealSelect();
-  toast("Nouvelle rotation générée");
+  if (saved.ok) toast("Nouvelle rotation générée");
 });
 document.getElementById("copyJsonBtn").addEventListener("click", () => {
   copyText(document.getElementById("jsonBox").value, "JSON copié pour Google Keep Notes");
@@ -1500,9 +1646,9 @@ document.getElementById("quickAddMealBtn").addEventListener("click", () => {
     g: Math.min(1500, Math.max(0, Math.round(m.g * mult))),
     source: "plan"
   });
-  persistState();
+  const saved = persistState();
   renderMeals();
-  toast("Repas du plan ajouté au journal");
+  if (saved.ok) toast("Repas du plan ajouté au journal");
 });
 
 function syncCalRangePills() {
@@ -1570,11 +1716,25 @@ document.getElementById("mealList").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-del-meal]");
   if (!btn) return;
   const id = btn.dataset.delMeal;
-  const before = meals.length;
-  meals = meals.filter(m => m.id !== id);
-  if (meals.length === before) return;
-  persistState();
+  const idx = meals.findIndex(m => m.id === id);
+  if (idx === -1) return;
+  const deletedMeal = { ...meals[idx] };
+  const deletedIndex = idx;
+  meals.splice(idx, 1);
+  const saved = persistState();
   renderMeals();
+  toast(saved.ok ? "Repas supprimé" : "Repas retiré (non enregistré)", {
+    durationMs: 5000,
+    actionLabel: "Annuler",
+    onAction: () => {
+      if (meals.some(m => m.id === deletedMeal.id)) return;
+      const insertAt = Math.min(deletedIndex, meals.length);
+      meals.splice(insertAt, 0, deletedMeal);
+      const restoredSave = persistState();
+      renderMeals();
+      if (restoredSave.ok) toast("Repas restauré");
+    }
+  });
 });
 
 document.getElementById("addMealBtn").addEventListener("click", () => {
@@ -1623,9 +1783,9 @@ document.getElementById("addMealBtn").addEventListener("click", () => {
   ["mealName", "mealKcal", "mealP", "mealL", "mealG"].forEach(id => {
     document.getElementById(id).value = "";
   });
-  persistState();
+  const saved = persistState();
   renderMeals();
-  toast("Aliment hors repas ajouté");
+  if (saved.ok) toast("Aliment hors repas ajouté");
 });
 
 // ---------------------------------------------------------------------------
@@ -1824,7 +1984,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     const item = lastFoodResults[idx];
     if (!item) return;
     savedFoods = toggleFavoriteFood(savedFoods, item);
-    persistState();
+    const saved = persistState();
     renderSavedFoods();
     const nowFav = isSavedFavorite(item);
     favBtn.classList.toggle("is-fav", nowFav);
@@ -1832,7 +1992,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     favBtn.setAttribute("aria-label", nowFav ? "Retirer des favoris" : "Ajouter aux favoris hors ligne");
     favBtn.title = nowFav ? "Retirer des favoris" : "Ajouter aux favoris";
     favBtn.textContent = nowFav ? "★" : "☆";
-    toast(nowFav ? "Ajouté aux favoris hors ligne" : "Retiré des favoris");
+    if (saved.ok) toast(nowFav ? "Ajouté aux favoris hors ligne" : "Retiré des favoris");
     return;
   }
 
@@ -1869,10 +2029,10 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
     source: "extra"
   });
   savedFoods = upsertSavedFood(savedFoods, item);
-  persistState();
+  const saved = persistState();
   renderSavedFoods();
   renderMeals();
-  toast("Aliment hors repas ajouté");
+  if (saved.ok) toast("Aliment hors repas ajouté");
 });
 
 // ---------------------------------------------------------------------------
@@ -2036,14 +2196,29 @@ document.getElementById("measureTable").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-del-measure]");
   if (!btn) return;
   const id = btn.dataset.delMeasure;
-  const before = measures.length;
-  measures = measures.filter(m => m.id !== id);
-  if (measures.length === before) return;
-  persistState();
+  const idx = measures.findIndex(m => m.id === id);
+  if (idx === -1) return;
+  const deletedMeasure = { ...measures[idx] };
+  const deletedIndex = idx;
+  measures.splice(idx, 1);
+  const saved = persistState();
   renderMeasuresTable();
   renderChart();
   renderBrandAndDashboard();
-  toast("Mesure supprimée");
+  toast(saved.ok ? "Mesure supprimée" : "Mesure retirée (non enregistrée)", {
+    durationMs: 5000,
+    actionLabel: "Annuler",
+    onAction: () => {
+      if (measures.some(m => m.id === deletedMeasure.id)) return;
+      const insertAt = Math.min(deletedIndex, measures.length);
+      measures.splice(insertAt, 0, deletedMeasure);
+      const restoredSave = persistState();
+      renderMeasuresTable();
+      renderChart();
+      renderBrandAndDashboard();
+      if (restoredSave.ok) toast("Mesure restaurée");
+    }
+  });
 });
 
 document.getElementById("mDate").value = getTodayYmd();
@@ -2060,11 +2235,11 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
     }, measures.length);
     measures.push(entry);
     ["mWeight", "mFat", "mMuscle", "mLean", "mWater"].forEach(id => { document.getElementById(id).value = ""; });
-    persistState();
+    const saved = persistState();
     renderMeasuresTable();
     renderChart();
     renderBrandAndDashboard();
-    toast("Mesure enregistrée");
+    if (saved.ok) toast("Mesure enregistrée");
   } catch (err) {
     toast(err.message);
   }
@@ -2095,7 +2270,8 @@ function applyBackupObject(obj) {
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
-  persistState();
+  clearQuarantinedKeys({ removeCorruptValues: false });
+  const saved = persistState();
   closeWelcomeModal(true);
   syncPhasePills();
   fillProfileForm(profile);
@@ -2109,7 +2285,7 @@ function applyBackupObject(obj) {
   renderChart();
   renderBackupMeta();
   document.getElementById("backupStatus").textContent = `Restauré (${meals.length} repas, ${measures.length} mesure${measures.length > 1 ? "s" : ""}).`;
-  toast("Sauvegarde validée et restaurée");
+  if (saved.ok) toast("Sauvegarde validée et restaurée");
   return true;
 }
 
@@ -2139,7 +2315,54 @@ function exportBackupFile() {
   toast("Sauvegarde .json téléchargée");
 }
 
+function exportQuarantinedRawFile() {
+  const payload = buildQuarantineExportObject();
+  if (!payload.entries.length) {
+    toast("Aucune donnée en quarantaine à exporter");
+    return;
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const filename = "suivi_poids_quarantaine_" + getTodayYmd() + ".json";
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("Données brutes exportées (.json)");
+}
+
 document.getElementById("exportBackupBtn").addEventListener("click", exportBackupFile);
+document.getElementById("storageErrorExportBtn").addEventListener("click", exportBackupFile);
+document.getElementById("quarantineExportRawBtn").addEventListener("click", exportQuarantinedRawFile);
+document.getElementById("quarantineRestoreIdbBtn").addEventListener("click", async () => {
+  const res = await restoreFromIdbMirror();
+  if (!res.ok) {
+    toast(res.reason === "empty"
+      ? "Aucune copie de secours trouvée dans le miroir local"
+      : "Impossible de lire le miroir local");
+    return;
+  }
+  userInteractedOnStartup = true;
+  storageHealth.localFailed = !res.writeOk;
+  storageHealth.failedKeys = res.failedKeys || [];
+  storageHealth.idbFailed = false;
+  reloadFromStorage(false);
+  renderStorageHealthBanners();
+  if (res.writeOk) {
+    toast("Données restaurées depuis le miroir local");
+  }
+});
+document.getElementById("quarantineClearBtn").addEventListener("click", () => {
+  clearQuarantinedKeys({ removeCorruptValues: true });
+  userInteractedOnStartup = true;
+  const saved = persistState();
+  renderStorageHealthBanners();
+  renderBrandAndDashboard();
+  if (saved.ok) toast("Clés corrompues effacées, sauvegarde réactivée");
+});
 document.getElementById("triggerImportBtn").addEventListener("click", () => {
   document.getElementById("importFileInput").click();
 });
@@ -2264,6 +2487,11 @@ document.getElementById("gistPullBtn").addEventListener("click", async () => {
 document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   if (!confirm("Effacer toutes les données locales ?")) return;
   getAllWipeKeys().forEach(safeStorageRemove);
+  clearAllQuarantineStorageKeys();
+  resetQuarantineState();
+  storageHealth.localFailed = false;
+  storageHealth.failedKeys = [];
+  storageHealth.idbFailed = false;
   await clearIdbMirror();
   applyTheme(getSystemTheme());
   profile = { ...DEFAULT_PROFILE };
@@ -2298,6 +2526,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   renderMeasuresTable();
   renderChart();
   renderBackupMeta();
+  renderStorageHealthBanners();
   document.getElementById("backupStatus").textContent = "Toutes les données locales ont été effacées.";
   toast("Données réinitialisées");
 });
@@ -2334,9 +2563,10 @@ function reloadFromStorage(fromStorageEvent = false) {
   renderMeasuresTable();
   renderChart();
   renderBackupMeta();
+  renderStorageHealthBanners();
   if (profile.configured || meals.length > 0 || measures.length > 0) {
     closeWelcomeModal(true);
-  } else if (fromStorageEvent && !isDemoMode) {
+  } else if (fromStorageEvent && !isDemoMode && !hasQuarantinedKeys()) {
     const gistPassEl = document.getElementById("gistPassphrase");
     if (gistPassEl && !safeStorageGet(STORAGE_KEYS.gistToken)) gistPassEl.value = "";
     openWelcomeModal();
@@ -2375,7 +2605,15 @@ async function initAppState() {
     reloadFromStorage(false);
     toast("Données restaurées depuis le miroir local");
   }
-  if (!userInteractedOnStartup && !profile.configured && meals.length === 0 && measures.length === 0 && !isDemoMode) {
+  if (hasQuarantinedKeys() && typeof window !== "undefined") {
+    const scrollTop = () => window.scrollTo({ top: 0, behavior: "instant" });
+    if (document.readyState === "complete") {
+      requestAnimationFrame(scrollTop);
+    } else {
+      window.addEventListener("load", () => requestAnimationFrame(scrollTop), { once: true });
+    }
+  }
+  if (!userInteractedOnStartup && !profile.configured && meals.length === 0 && measures.length === 0 && !isDemoMode && !hasQuarantinedKeys()) {
     openWelcomeModal();
   }
 }
