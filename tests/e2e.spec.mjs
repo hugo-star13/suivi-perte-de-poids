@@ -14,7 +14,8 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".png": "image/png"
+  ".png": "image/png",
+  ".wasm": "application/wasm"
 };
 
 function startStaticServer() {
@@ -43,6 +44,16 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const ctx = await browser.newContext({ viewport, colorScheme: "dark" });
   const page = await ctx.newPage();
   const errors = [];
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => {
+      window.__cspViolations.push({
+        effectiveDirective: e.effectiveDirective,
+        violatedDirective: e.violatedDirective,
+        blockedURI: e.blockedURI
+      });
+    });
+  });
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
@@ -57,7 +68,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   // 2. Welcome modal visible on empty storage -> Escape closes it, reopen via reload & load demo
   await page.waitForSelector("#welcomeModal:not(.hidden)");
   await page.keyboard.press("Escape");
-  await page.waitForSelector("#welcomeModal.hidden");
+  await page.waitForSelector("#welcomeModal.hidden", { state: "attached" });
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector("#welcomeModal:not(.hidden)");
   await page.click("#welcomeDemoBtn");
@@ -65,7 +76,7 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
   assert.match(await page.textContent("#applyPhaseSuggestionBtn"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion`);
   await page.click("#dismissPhaseSuggestionBtn");
-  await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  await page.waitForSelector("#phaseSuggestionBanner.hidden", { state: "attached" });
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
   const themeToggleId = viewport.width >= 900 ? "#themeToggleDesk" : "#themeToggleMob";
@@ -152,21 +163,216 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   });
   page.once("dialog", (d) => d.accept());
   await page.click("#wipeDataBtn");
-  await page.waitForSelector("#setupBanner:not(.hidden)");
+  await page.waitForSelector("#setupBanner:not(.hidden)", { state: "attached" });
   await page.fill("#pasteBackupBox", backupJson);
   await page.click("#restorePasteBtn");
   const status = await page.textContent("#backupStatus");
   assert.match(status, /Restauré \(1 repas, 1 mesure\)/, `[${label}] unexpected restore status: ${status}`);
 
+  // 9. Meal delete undo toast restores meal and calorie totals
+  await page.click(`[data-tab="log"] >> visible=true`);
+  await page.click("#quickAddMealBtn");
+  const mealRowsBeforeDel = await page.locator("#mealList [data-del-meal]").count();
+  const kcalBeforeDel = await page.textContent("#kcalSummary");
+  await page.locator("#mealList [data-del-meal]").first().click();
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), mealRowsBeforeDel - 1, `[${label}] expected meal row removed`);
+  await page.waitForSelector("#toast.show .toast-action");
+  assert.equal((await page.textContent("#toast .toast-action")).trim(), "Annuler", `[${label}] expected Annuler button in meal undo toast`);
+  await page.click("#toast .toast-action");
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), mealRowsBeforeDel, `[${label}] expected meal row restored after undo`);
+  assert.equal(await page.textContent("#kcalSummary"), kcalBeforeDel, `[${label}] expected calorie summary restored after undo`);
+
+  // 10. Measure delete undo toast restores measure, chart, and dashboard KPIs
+  await page.click(`[data-tab="measures"] >> visible=true`);
+  const measRowsBeforeDel = await page.locator("#measureTable [data-del-measure]").count();
+  const summaryBeforeDel = await page.textContent("#measureSummaryGrid");
+  await page.locator("#measureTable [data-del-measure]").first().click();
+  assert.equal(await page.locator("#measureTable [data-del-measure]").count(), measRowsBeforeDel - 1, `[${label}] expected measure row removed`);
+  await page.waitForSelector("#toast.show .toast-action");
+  assert.equal((await page.textContent("#toast .toast-action")).trim(), "Annuler", `[${label}] expected Annuler button in measure undo toast`);
+  await page.click("#toast .toast-action");
+  assert.equal(await page.locator("#measureTable [data-del-measure]").count(), measRowsBeforeDel, `[${label}] expected measure row restored after undo`);
+  assert.equal(await page.textContent("#measureSummaryGrid"), summaryBeforeDel, `[${label}] expected measure summary restored after undo`);
+
+  // 11. Simulated QuotaExceededError suppresses success toast and shows persistent storage error banner with JSON export
+  await page.click(`[data-tab="log"] >> visible=true`);
+  await page.evaluate(() => {
+    window.__origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () {
+      const err = new DOMException("Quota exceeded", "QuotaExceededError");
+      throw err;
+    };
+  });
+  await page.click("#quickAddMealBtn");
+  await page.waitForSelector("#storageErrorBanner:not(.hidden)");
+  const toastTextAfterQuota = (await page.textContent("#toast")).trim();
+  assert.ok(!toastTextAfterQuota.includes("Repas du plan ajouté"), `[${label}] false success toast shown under QuotaExceededError: ${toastTextAfterQuota}`);
+  const [emergencyDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.click("#storageErrorExportBtn")
+  ]);
+  assert.match(emergencyDownload.suggestedFilename(), /^suivi_poids_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected emergency export filename`);
+  await page.evaluate(() => {
+    if (window.__origSetItem) Storage.prototype.setItem = window.__origSetItem;
+  });
+
+  // 12. Corrupt JSON in seche_meals triggers quarantine recovery banner, preserves raw value, and restores from IndexedDB mirror
+  // First ensure a valid non-demo backup is persisted to IndexedDB mirror
+  await page.click(`[data-tab="backup"] >> visible=true`);
+  await page.fill("#pasteBackupBox", backupJson);
+  page.once("dialog", (d) => d.accept());
+  await page.click("#restorePasteBtn");
+  await page.waitForFunction(async () => {
+    return await new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("suivi_poids_db", 1);
+        req.onerror = () => resolve(false);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("kv")) {
+            db.close();
+            resolve(false);
+            return;
+          }
+          const tx = db.transaction("kv", "readonly");
+          const getReq = tx.objectStore("kv").get("snapshot_v1");
+          getReq.onsuccess = () => {
+            const snap = getReq.result;
+            db.close();
+            resolve(Boolean(snap && Array.isArray(snap.meals) && snap.meals.some((m) => m.name === "Repas test")));
+          };
+          getReq.onerror = () => {
+            db.close();
+            resolve(false);
+          };
+        };
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }, { timeout: 5000 });
+  const corruptPayload = '[{"id":"corrupt_1","name":"Cassé"';
+  await page.evaluate((raw) => {
+    localStorage.setItem("seche_meals", raw);
+  }, corruptPayload);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#quarantineRecoveryBanner:not(.hidden)");
+  const preservedRaw = await page.evaluate(() => localStorage.getItem("seche_meals"));
+  assert.equal(preservedRaw, corruptPayload, `[${label}] corrupt seche_meals was overwritten on load`);
+  const [quarantineDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.click("#quarantineExportRawBtn")
+  ]);
+  assert.match(quarantineDownload.suggestedFilename(), /^suivi_poids_quarantaine_\d{4}-\d{2}-\d{2}\.json$/, `[${label}] unexpected quarantine export filename`);
+  await page.click("#quarantineRestoreIdbBtn");
+  await page.waitForSelector("#quarantineRecoveryBanner", { state: "hidden" });
+  const restoredMealsJson = await page.evaluate(() => localStorage.getItem("seche_meals"));
+  assert.ok(restoredMealsJson && restoredMealsJson.includes("Repas test"), `[${label}] expected meals restored from IndexedDB mirror`);
+
   assert.deepEqual(errors, [], `[${label}] unexpected errors:\n${errors.join("\n")}`);
+  const cspViolations = await page.evaluate(() => window.__cspViolations || []);
+  assert.deepEqual(cspViolations, [], `[${label}] unexpected CSP violations:\n${JSON.stringify(cspViolations)}`);
   await ctx.close();
   console.log(`E2E ${label}: OK`);
+}
+
+function startUnauthorizedCanaryServer() {
+  return new Promise((resolve) => {
+    let requestCount = 0;
+    const server = http.createServer((req, res) => {
+      requestCount++;
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Access-Control-Allow-Origin": "*"
+      });
+      res.end("canary");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({
+        server,
+        url: `http://127.0.0.1:${addr.port}/csp-canary`,
+        getRequestCount: () => requestCount
+      });
+    });
+  });
+}
+
+async function runCspVerification(browser, baseUrl) {
+  const canary = await startUnauthorizedCanaryServer();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.__initialCspViolations = [];
+      document.addEventListener("securitypolicyviolation", (e) => {
+        if (!window.__cspTestActive) {
+          window.__initialCspViolations.push(e.effectiveDirective);
+        }
+      });
+    });
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+
+    const initialViolations = await page.evaluate(() => window.__initialCspViolations || []);
+    assert.deepEqual(initialViolations, [], `Unexpected CSP violations on initial load: ${initialViolations.join(", ")}`);
+
+    const result = await page.evaluate(async (canaryUrl) => {
+      window.__cspTestActive = true;
+      const violations = [];
+      document.addEventListener("securitypolicyviolation", (e) => {
+        violations.push(e.effectiveDirective);
+      });
+
+      window.__cspCanary = "blocked";
+      const s = document.createElement("script");
+      s.textContent = 'window.__cspCanary = "inline_unblocked";';
+      document.head.appendChild(s);
+
+      let fetchSucceeded = false;
+      try {
+        const res = await fetch(canaryUrl);
+        fetchSucceeded = res.ok;
+      } catch (_) {
+        fetchSucceeded = false;
+      }
+
+      // Allow queued securitypolicyviolation events to dispatch
+      await new Promise((r) => setTimeout(r, 50));
+
+      return {
+        inlineScriptExecuted: window.__cspCanary !== "blocked",
+        fetchSucceeded,
+        violations
+      };
+    }, canary.url);
+
+    assert.equal(result.inlineScriptExecuted, false, "Expected inline script to be blocked by CSP");
+    assert.equal(result.fetchSucceeded, false, "Expected unauthorized cross-origin fetch to be blocked by CSP");
+    assert.equal(canary.getRequestCount(), 0, "Expected unauthorized canary server to receive 0 requests");
+    assert.ok(result.violations.length >= 2, `Expected at least 2 securitypolicyviolation events, got ${result.violations.length}: ${result.violations.join(", ")}`);
+    assert.ok(
+      result.violations.some((d) => d === "script-src-elem" || d === "script-src"),
+      `Expected script-src violation in ${JSON.stringify(result.violations)}`
+    );
+    assert.ok(
+      result.violations.includes("connect-src"),
+      `Expected connect-src violation in ${JSON.stringify(result.violations)}`
+    );
+    console.log(`E2E CSP enforcement: OK (${result.violations.join(", ")})`);
+  } finally {
+    await ctx.close();
+    canary.server.close();
+  }
 }
 
 const { server, url } = await startStaticServer();
 let browser;
 try {
-  browser = await chromium.launch();
+  const launchOpts = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+    : {};
+  browser = await chromium.launch(launchOpts);
+  await runCspVerification(browser, url);
   await runViewportChecks(browser, url, { width: 1280, height: 800 }, "Desktop 1280x800");
   await runViewportChecks(browser, url, { width: 360, height: 800 }, "Mobile 360x800");
 } finally {

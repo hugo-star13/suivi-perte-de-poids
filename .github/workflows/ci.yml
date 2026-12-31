@@ -6,8 +6,15 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  verify:
+  static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,15 +28,31 @@ jobs:
           pip install --quiet pillow
           python tests/verify.py
 
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Run ES module unit tests
-        run: node --test tests/logic.test.mjs
+        run: node --test tests/logic.test.mjs tests/sw.test.mjs
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save --silent playwright@1.66.1
+          npx --no-install playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests (Desktop & 360px Mobile)
-        run: |
-          npm install --no-save --silent playwright@1.50.1
-          npx playwright install --with-deps chromium
-          node tests/e2e.spec.mjs
+        run: node tests/e2e.spec.mjs
