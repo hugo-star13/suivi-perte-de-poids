@@ -103,7 +103,6 @@ let batchDetailsExpanded = true;
 const foodSearchCache = new Map();
 let lastFoodResults = [];
 let foodSearchInFlight = false;
-let lastFocusedBeforeModal = null;
 let backupReminderSnoozed = false;
 let userInteractedOnStartup = false;
 let profileFormDirty = false;
@@ -219,37 +218,11 @@ document.getElementById("themeToggleMob").addEventListener("click", toggleTheme)
 function syncModalInert() {
   const appEl = document.querySelector(".app");
   if (!appEl) return;
-  const welcomeOpen = !document.getElementById("welcomeModal").classList.contains("hidden");
-  const scannerOpen = !document.getElementById("scannerModal").classList.contains("hidden");
-  const anyOpen = welcomeOpen || scannerOpen;
+  const scannerModal = document.getElementById("scannerModal");
+  const anyOpen = Boolean(scannerModal && !scannerModal.classList.contains("hidden"));
   appEl.inert = anyOpen;
   if (anyOpen) appEl.setAttribute("aria-hidden", "true");
   else appEl.removeAttribute("aria-hidden");
-}
-
-function openWelcomeModal() {
-  const modal = document.getElementById("welcomeModal");
-  if (modal.classList.contains("hidden")) {
-    lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  }
-  modal.classList.remove("hidden");
-  syncModalInert();
-  document.getElementById("welcomeRestoreBtn").focus();
-}
-
-function closeWelcomeModal(restoreFocus) {
-  const modal = document.getElementById("welcomeModal");
-  if (modal.classList.contains("hidden")) return;
-  const focusInside = modal.contains(document.activeElement);
-  modal.classList.add("hidden");
-  syncModalInert();
-  if (restoreFocus && focusInside) {
-    const target = (lastFocusedBeforeModal && document.contains(lastFocusedBeforeModal) && lastFocusedBeforeModal !== document.body)
-      ? lastFocusedBeforeModal
-      : document.getElementById("goToCalcBtn");
-    if (target && typeof target.focus === "function") target.focus();
-  }
-  lastFocusedBeforeModal = null;
 }
 
 function handleModalFocusTrap(modalEl, e) {
@@ -319,21 +292,12 @@ window.addEventListener("pagehide", () => scannerController.stop(false));
 
 document.addEventListener("keydown", (e) => {
   const scannerModal = document.getElementById("scannerModal");
-  const welcomeModal = document.getElementById("welcomeModal");
   if (scannerController.isOpen()) {
     if (e.key === "Escape") {
       scannerController.stop(true);
       return;
     }
     handleModalFocusTrap(scannerModal, e);
-    return;
-  }
-  if (welcomeModal && !welcomeModal.classList.contains("hidden")) {
-    if (e.key === "Escape") {
-      closeWelcomeModal(true);
-      return;
-    }
-    handleModalFocusTrap(welcomeModal, e);
   }
 });
 
@@ -403,7 +367,6 @@ function loadDemoData() {
   backupReminderSnoozed = false;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
-  closeWelcomeModal(false);
   syncPhasePills();
   fillProfileForm(profile);
   renderCalculatorPreview(profile);
@@ -499,7 +462,7 @@ function renderPhaseTimelineAndSuggestion() {
     if (metaTxt) metaTxt.textContent = "Configurez votre profil pour activer le suivi temporel des phases.";
     if (dashBanner) dashBanner.classList.add("hidden");
     if (metaBox) metaBox.classList.add("hidden");
-    return;
+    return false;
   }
 
   if (metaTxt) {
@@ -508,6 +471,7 @@ function renderPhaseTimelineAndSuggestion() {
       : `Semaine ${info.weekInPlan} (${info.daysInPlan} j au total) · Phase active depuis ${info.daysInPhase} j · Prochain point d'étape : ${info.nextMilestoneLabel} dans ${info.daysUntilNext} j.`;
   }
 
+  let dashEligible = false;
   if (info.suggestion) {
     const s = info.suggestion;
     const msgHtml = `<strong>${escapeHtml(s.title)} :</strong> ${escapeHtml(s.reason)}`;
@@ -524,43 +488,53 @@ function renderPhaseTimelineAndSuggestion() {
       dashApplyBtn.textContent = s.ctaLabel;
       dashApplyBtn.dataset.nextPhase = s.nextPhase || "";
       dashDismissBtn.dataset.nextPhase = s.nextPhase || "";
-      dashBanner.classList.toggle("hidden", snoozed);
+      dashEligible = !snoozed;
     }
   } else {
     if (dashBanner) dashBanner.classList.add("hidden");
     if (metaBox) metaBox.classList.add("hidden");
   }
+  return dashEligible;
 }
 
 function renderBanners(calc) {
-  renderPhaseTimelineAndSuggestion();
+  const phaseSuggestionEligible = renderPhaseTimelineAndSuggestion();
   const hasAnyData = profile.configured || meals.length > 0 || measures.length > 0;
-  document.getElementById("setupBanner").classList.toggle("hidden", profile.configured && calc !== null);
-  document.getElementById("demoModeBanner").classList.toggle("hidden", !isDemoMode);
+  const setupEligible = !(profile.configured && calc !== null);
+  const demoEligible = Boolean(isDemoMode);
 
-  const remindEl = document.getElementById("backupReminderBanner");
+  let backupEligible = false;
   const remindTextEl = document.getElementById("backupReminderTxt");
-  if (!hasAnyData || isDemoMode || backupReminderSnoozed) {
-    remindEl.classList.add("hidden");
-    return;
-  }
-  const dismissedIso = safeStorageGet(STORAGE_KEYS.backupRemindDismissedAt) || "";
-  if (dismissedIso) {
-    const dt = Date.parse(dismissedIso);
-    if (!Number.isNaN(dt) && Date.now() - dt < 24 * 3600 * 1000) {
-      remindEl.classList.add("hidden");
-      return;
+  if (hasAnyData && !isDemoMode && !backupReminderSnoozed) {
+    const dismissedIso = safeStorageGet(STORAGE_KEYS.backupRemindDismissedAt) || "";
+    let recentlyDismissed = false;
+    if (dismissedIso) {
+      const dt = Date.parse(dismissedIso);
+      if (!Number.isNaN(dt) && Date.now() - dt < 24 * 3600 * 1000) {
+        recentlyDismissed = true;
+      }
+    }
+    if (!recentlyDismissed) {
+      const status = shouldRemindBackup(lastBackupIso, 10);
+      if (status.remind) {
+        remindTextEl.innerHTML = status.daysSince === null
+          ? "<strong>Pensez à sauvegarder :</strong> aucune sauvegarde <strong>.json</strong> enregistrée pour vos données locales."
+          : `<strong>Rappel sauvegarde :</strong> votre dernière sauvegarde date de <strong>${status.daysSince} j</strong>.`;
+        backupEligible = true;
+      }
     }
   }
-  const status = shouldRemindBackup(lastBackupIso, 10);
-  if (status.remind) {
-    remindTextEl.innerHTML = status.daysSince === null
-      ? "<strong>Pensez à sauvegarder :</strong> aucune sauvegarde <strong>.json</strong> enregistrée pour vos données locales."
-      : `<strong>Rappel sauvegarde :</strong> votre dernière sauvegarde date de <strong>${status.daysSince} j</strong>.`;
-    remindEl.classList.remove("hidden");
-  } else {
-    remindEl.classList.add("hidden");
-  }
+
+  let activeBannerId = null;
+  if (setupEligible) activeBannerId = "setupBanner";
+  else if (demoEligible) activeBannerId = "demoModeBanner";
+  else if (backupEligible) activeBannerId = "backupReminderBanner";
+  else if (phaseSuggestionEligible) activeBannerId = "phaseSuggestionBanner";
+
+  ["setupBanner", "demoModeBanner", "backupReminderBanner", "phaseSuggestionBanner"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("hidden", id !== activeBannerId);
+  });
 }
 
 function renderMealsProgressOnly(activeTarget) {
@@ -760,6 +734,32 @@ function renderCalculatorPreview(prof) {
   `;
 }
 
+const ADVANCED_PROFILE_ERROR_TOKENS = [
+  "masse grasse",
+  "masse musculaire",
+  "masse maigre",
+  "niveau d'activité",
+  "tdee manuel",
+  "séances/semaine",
+  "déficit",
+  "modulation",
+  "protéines",
+  "lipides",
+  "date de début"
+];
+
+function isAdvancedProfileError(message) {
+  const msg = String(message || "").toLowerCase();
+  return ADVANCED_PROFILE_ERROR_TOKENS.some(token => msg.includes(token));
+}
+
+function revealAdvancedProfileIfNeeded(message) {
+  const advDetails = document.getElementById("profileAdvancedDetails");
+  if (advDetails && isAdvancedProfileError(message)) {
+    advDetails.open = true;
+  }
+}
+
 function updateLiveCalculatorPreview(isUserInput = false) {
   if (isUserInput) profileFormDirty = true;
   const errEl = document.getElementById("profileFormError");
@@ -774,6 +774,7 @@ function updateLiveCalculatorPreview(isUserInput = false) {
     errEl.classList.add("hidden");
     renderCalculatorPreview(candidate);
   } catch (err) {
+    revealAdvancedProfileIfNeeded(err.message);
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
   }
@@ -831,7 +832,6 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     profileFormDirty = false;
     profile = nextProfile;
     errEl.classList.add("hidden");
-    closeWelcomeModal(false);
     persistState();
     renderBrandAndDashboard();
     renderCalculatorPreview(profile);
@@ -847,6 +847,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
     renderChart();
     toast("Profil enregistré et appliqué");
   } catch (err) {
+    revealAdvancedProfileIfNeeded(err.message);
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
     toast(err.message);
@@ -934,29 +935,18 @@ document.getElementById("goToCalcBtn").addEventListener("click", () => switchTab
 document.getElementById("goToLogBtn").addEventListener("click", () => switchTab("log"));
 document.getElementById("goToBatchFromMenuBtn").addEventListener("click", () => switchTab("batch"));
 
-document.getElementById("welcomeRestoreBtn").addEventListener("click", () => {
-  closeWelcomeModal(true);
-  document.getElementById("importFileInput").click();
-});
-document.getElementById("welcomeDemoBtn").addEventListener("click", loadDemoData);
 document.getElementById("bannerRestoreBtn").addEventListener("click", () => {
   document.getElementById("importFileInput").click();
 });
+document.getElementById("bannerDemoBtn").addEventListener("click", loadDemoData);
 document.getElementById("clearDemoBtn").addEventListener("click", () => clearDemoData(true));
 document.getElementById("loadDemoBackupBtn").addEventListener("click", loadDemoData);
 document.getElementById("reminderExportBtn").addEventListener("click", () => exportBackupFile());
 document.getElementById("reminderDismissBtn").addEventListener("click", () => {
   backupReminderSnoozed = true;
   safeStorageSet(STORAGE_KEYS.backupRemindDismissedAt, new Date().toISOString());
-  document.getElementById("backupReminderBanner").classList.add("hidden");
+  renderBanners(computeTargets(profile, metaPhase));
 });
-document.getElementById("welcomeConfigBtn").addEventListener("click", () => {
-  closeWelcomeModal(false);
-  switchTab("meta");
-  const firstInput = document.getElementById("pAge");
-  if (firstInput) firstInput.focus();
-});
-document.getElementById("welcomeDismissBtn").addEventListener("click", () => closeWelcomeModal(true));
 
 document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
   p.addEventListener("click", () => {
@@ -1015,6 +1005,8 @@ document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", (e)
   if (next) setMetaPhase(next);
   else {
     switchTab("meta");
+    const advDetails = document.getElementById("profileAdvancedDetails");
+    if (advDetails) advDetails.open = true;
     const defEl = document.getElementById("pDeficitTrain");
     if (defEl) defEl.focus();
   }
@@ -1025,7 +1017,7 @@ document.getElementById("metaApplyPhaseBtn").addEventListener("click", (e) => {
 });
 document.getElementById("dismissPhaseSuggestionBtn").addEventListener("click", (e) => {
   snoozePhaseSuggestion(metaPhase, e.currentTarget.dataset.nextPhase || "");
-  document.getElementById("phaseSuggestionBanner").classList.add("hidden");
+  renderBanners(computeTargets(profile, metaPhase));
   toast("Suggestion reportée de 7 jours");
 });
 document.getElementById("phaseStartDateInput").addEventListener("change", (e) => {
@@ -1034,7 +1026,7 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   phaseStartedAt = val;
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
-  renderPhaseTimelineAndSuggestion();
+  renderBanners(computeTargets(profile, metaPhase));
   toast("Date de début de phase mise à jour");
 });
 
@@ -2096,7 +2088,6 @@ function applyBackupObject(obj) {
   safeStorageRemove(STORAGE_KEYS.backupRemindDismissedAt);
   safeStorageRemove(STORAGE_KEYS.phaseSuggestDismissed);
   persistState();
-  closeWelcomeModal(true);
   syncPhasePills();
   fillProfileForm(profile);
   renderCalculatorPreview(profile);
@@ -2334,12 +2325,9 @@ function reloadFromStorage(fromStorageEvent = false) {
   renderMeasuresTable();
   renderChart();
   renderBackupMeta();
-  if (profile.configured || meals.length > 0 || measures.length > 0) {
-    closeWelcomeModal(true);
-  } else if (fromStorageEvent && !isDemoMode) {
+  if (!(profile.configured || meals.length > 0 || measures.length > 0) && fromStorageEvent && !isDemoMode) {
     const gistPassEl = document.getElementById("gistPassphrase");
     if (gistPassEl && !safeStorageGet(STORAGE_KEYS.gistToken)) gistPassEl.value = "";
-    openWelcomeModal();
   }
 }
 
@@ -2374,9 +2362,6 @@ async function initAppState() {
   if (restored) {
     reloadFromStorage(false);
     toast("Données restaurées depuis le miroir local");
-  }
-  if (!userInteractedOnStartup && !profile.configured && meals.length === 0 && measures.length === 0 && !isDemoMode) {
-    openWelcomeModal();
   }
 }
 

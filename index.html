@@ -53,10 +53,11 @@
     <main>
       <section class="tab active" id="tab-dash">
         <div class="banner" id="setupBanner">
-          <p>Aucun profil chargé. Restaurez une sauvegarde <strong>.json</strong> ou renseignez vos mensurations dans le Calculateur.</p>
+          <p><strong>Aucune donnée chargée :</strong> restaurez une sauvegarde <strong>.json</strong>, configurez votre profil ou explorez un exemple fictif.</p>
           <div class="pill-row" style="margin:0;">
             <button class="action" id="bannerRestoreBtn" type="button">⬆ Restaurer (.json)</button>
             <button class="secondary" id="goToCalcBtn" type="button">Configurer mon profil</button>
+            <button class="secondary" id="bannerDemoBtn" type="button">👀 Voir un exemple (démo)</button>
           </div>
         </div>
 
@@ -163,62 +164,73 @@
               <label for="pTargetWeight">Poids cible (kg)</label>
               <input id="pTargetWeight" type="number" min="30" max="300" step="0.1" placeholder="Ex. 74" />
             </div>
-            <div class="field">
-              <label for="pStartDate">Début du plan (opt.)</label>
-              <input id="pStartDate" type="date" />
-            </div>
-            <div class="field">
-              <label for="pBodyFat">Masse grasse % (opt.)</label>
-              <input id="pBodyFat" type="number" min="3" max="65" step="0.1" placeholder="Ex. 20" />
-            </div>
-            <div class="field">
-              <label for="pMuscle">Masse musculaire % (opt.)</label>
-              <input id="pMuscle" type="number" min="5" max="95" step="0.1" placeholder="Ex. 42" />
-            </div>
-            <div class="field">
-              <label for="pLeanMass">Masse maigre kg (opt.)</label>
-              <input id="pLeanMass" type="number" min="20" max="200" step="0.1" placeholder="Auto si MG % saisie" />
-            </div>
-            <div class="field">
-              <label for="pActivity">Niveau d'activité (NEAT + sport)</label>
-              <select id="pActivity">
-                <option value="1.2">Sédentaire (peu/pas d'exercice)</option>
-                <option value="1.375">Légèrement actif (1–2 séances/sem)</option>
-                <option value="1.55">Modérément actif (3–4 séances/sem)</option>
-                <option value="1.6">Actif (3–4 séances + quotidien actif)</option>
-                <option value="1.725">Très actif (5+ séances / travail physique)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="pTdeeOverride">TDEE manuel en kcal (opt.)</label>
-              <input id="pTdeeOverride" type="number" min="1000" max="7000" step="25" placeholder="Auto (calculé)" />
-            </div>
-            <div class="field">
-              <label for="pTrainDays">Séances / semaine</label>
-              <input id="pTrainDays" type="number" min="0" max="7" step="1" />
-            </div>
-            <div class="field">
-              <label for="pDeficitTrain">Déficit Jour Training (kcal/j)</label>
-              <input id="pDeficitTrain" type="number" min="0" max="1200" step="25" />
-            </div>
-            <div class="field">
-              <label for="pDeficitOff">Déficit Jour Off / Repos (kcal/j)</label>
-              <input id="pDeficitOff" type="number" min="0" max="1200" step="25" />
-            </div>
-            <div class="field">
-              <label for="pProtPerKg">Protéines (g/kg)</label>
-              <input id="pProtPerKg" type="number" min="1.2" max="2.8" step="0.05" />
-            </div>
-            <div class="field">
-              <label for="pFatPerKg">Lipides (g/kg)</label>
-              <input id="pFatPerKg" type="number" min="0.5" max="1.5" step="0.05" />
-            </div>
           </div>
 
-          <label class="checkbox-row" for="pUseKatch">
-            <input id="pUseKatch" type="checkbox" />
-            <span>Utiliser Katch-McArdle si la masse maigre (kg) ou la masse grasse (%) est renseignée</span>
-          </label>
+          <details class="recipe-inline" id="profileAdvancedDetails" style="margin-top:14px;border:1px solid var(--border);border-radius:10px;">
+            <summary>
+              <span>Paramètres avancés (métabolisme, déficit, macros)</span>
+              <span class="recipe-chev" aria-hidden="true">▸</span>
+            </summary>
+            <div class="recipe-body" style="padding-top:12px;">
+              <div class="grid-form">
+                <div class="field">
+                  <label for="pStartDate">Début du plan (opt.)</label>
+                  <input id="pStartDate" type="date" />
+                </div>
+                <div class="field">
+                  <label for="pBodyFat">Masse grasse % (opt.)</label>
+                  <input id="pBodyFat" type="number" min="3" max="65" step="0.1" placeholder="Ex. 20" />
+                </div>
+                <div class="field">
+                  <label for="pMuscle">Masse musculaire % (opt.)</label>
+                  <input id="pMuscle" type="number" min="5" max="95" step="0.1" placeholder="Ex. 42" />
+                </div>
+                <div class="field">
+                  <label for="pLeanMass">Masse maigre kg (opt.)</label>
+                  <input id="pLeanMass" type="number" min="20" max="200" step="0.1" placeholder="Auto si MG % saisie" />
+                </div>
+                <div class="field">
+                  <label for="pActivity">Niveau d'activité (NEAT + sport)</label>
+                  <select id="pActivity">
+                    <option value="1.2">Sédentaire (peu/pas d'exercice)</option>
+                    <option value="1.375">Légèrement actif (1–2 séances/sem)</option>
+                    <option value="1.55">Modérément actif (3–4 séances/sem)</option>
+                    <option value="1.6">Actif (3–4 séances + quotidien actif)</option>
+                    <option value="1.725">Très actif (5+ séances / travail physique)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pTdeeOverride">TDEE manuel en kcal (opt.)</label>
+                  <input id="pTdeeOverride" type="number" min="1000" max="7000" step="25" placeholder="Auto (calculé)" />
+                </div>
+                <div class="field">
+                  <label for="pTrainDays">Séances / semaine</label>
+                  <input id="pTrainDays" type="number" min="0" max="7" step="1" />
+                </div>
+                <div class="field">
+                  <label for="pDeficitTrain">Déficit Jour Training (kcal/j)</label>
+                  <input id="pDeficitTrain" type="number" min="0" max="1200" step="25" />
+                </div>
+                <div class="field">
+                  <label for="pDeficitOff">Déficit Jour Off / Repos (kcal/j)</label>
+                  <input id="pDeficitOff" type="number" min="0" max="1200" step="25" />
+                </div>
+                <div class="field">
+                  <label for="pProtPerKg">Protéines (g/kg)</label>
+                  <input id="pProtPerKg" type="number" min="1.2" max="2.8" step="0.05" />
+                </div>
+                <div class="field">
+                  <label for="pFatPerKg">Lipides (g/kg)</label>
+                  <input id="pFatPerKg" type="number" min="0.5" max="1.5" step="0.05" />
+                </div>
+              </div>
+
+              <label class="checkbox-row" for="pUseKatch">
+                <input id="pUseKatch" type="checkbox" />
+                <span>Utiliser Katch-McArdle si la masse maigre (kg) ou la masse grasse (%) est renseignée</span>
+              </label>
+            </div>
+          </details>
           <p class="error-text hidden" id="profileFormError"></p>
 
           <div class="pill-row" style="margin-top:14px;margin-bottom:0;">
@@ -614,21 +626,6 @@
         <span>Mesures</span>
       </button>
     </nav>
-  </div>
-
-  <div class="modal-backdrop hidden" id="welcomeModal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
-    <div class="modal-card">
-      <h2 id="welcomeTitle" style="margin:0 0 8px;font-size:1.12rem;">Aucune donnée chargée</h2>
-      <p class="muted" style="margin:0 0 14px;">
-        Pour préserver votre confidentialité, aucune valeur personnelle n'est préremplie. Restaurez votre sauvegarde <strong>.json</strong>, configurez votre profil ou explorez un exemple fictif.
-      </p>
-      <div class="pill-row" style="margin:0;">
-        <button class="action" id="welcomeRestoreBtn" type="button">⬆ Restaurer (.json)</button>
-        <button class="secondary" id="welcomeConfigBtn" type="button">Configurer mon profil</button>
-        <button class="secondary" id="welcomeDemoBtn" type="button">👀 Voir un exemple (démo)</button>
-        <button class="secondary" id="welcomeDismissBtn" type="button">Fermer</button>
-      </div>
-    </div>
   </div>
 
   <div class="modal-backdrop hidden" id="scannerModal" role="dialog" aria-modal="true" aria-labelledby="scannerTitle">

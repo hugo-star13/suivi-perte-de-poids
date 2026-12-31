@@ -704,6 +704,10 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
 }
 @media (max-width: 640px) {
   .quick-log-grid { grid-template-columns: 1fr; }
+  .banner { padding: 10px 12px; gap: 8px; margin-bottom: 10px; }
+  .banner p { font-size: 0.84rem; line-height: 1.35; }
+  .banner button.action,
+  .banner button.secondary { padding: 7px 11px; font-size: 0.82rem; }
 }
 @media (max-width: 420px) {
   .off-item-controls button.action { width: 100%; }

@@ -54,18 +54,19 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   assert.equal(theme, "dark", `[${label}] expected dark theme from system preference`);
 
-  // 2. Welcome modal visible on empty storage -> Escape closes it, reopen via reload & load demo
-  await page.waitForSelector("#welcomeModal:not(.hidden)");
-  await page.keyboard.press("Escape");
-  await page.waitForSelector("#welcomeModal.hidden");
-  await page.reload({ waitUntil: "networkidle" });
-  await page.waitForSelector("#welcomeModal:not(.hidden)");
-  await page.click("#welcomeDemoBtn");
+  // 2. Inline onboarding card on empty storage (no blocking #welcomeModal) + single-banner queue in demo mode
+  assert.equal(await page.locator("#welcomeModal").count(), 0, `[${label}] expected #welcomeModal to be removed`);
+  await page.waitForSelector("#setupBanner:not(.hidden)");
+  assert.equal(await page.locator("#setupBanner #bannerRestoreBtn").count(), 1, `[${label}] expected Restore button in #setupBanner`);
+  assert.equal(await page.locator("#setupBanner #goToCalcBtn").count(), 1, `[${label}] expected Configure profile button in #setupBanner`);
+  assert.equal(await page.locator("#setupBanner #bannerDemoBtn").count(), 1, `[${label}] expected Demo button in #setupBanner`);
+  assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected exactly 1 visible banner on empty storage`);
+
+  await page.click("#bannerDemoBtn");
   await page.waitForSelector("#demoModeBanner:not(.hidden)");
-  await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
-  assert.match(await page.textContent("#applyPhaseSuggestionBtn"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion`);
-  await page.click("#dismissPhaseSuggestionBtn");
+  await page.waitForSelector("#setupBanner.hidden");
   await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected single-banner cap when demo and phase suggestion both qualify`);
   const kpiText = await page.textContent("#kpiKcal");
   assert.match(kpiText, /kcal/, `[${label}] expected populated KPI kcal`);
   const themeToggleId = viewport.width >= 900 ? "#themeToggleDesk" : "#themeToggleMob";
@@ -119,8 +120,9 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const focusedId = await page.evaluate(() => document.activeElement?.getAttribute("data-step-id"));
   assert.equal(focusedId, stepId, `[${label}] expected checkbox focus to remain preserved`);
 
-  // 7. Measures & multi-curve chart + profile musclePct field
+  // 7. Measures & multi-curve chart + profile collapsed advanced fields
   await page.click(`[data-tab="meta"] >> visible=true`);
+  assert.equal(await page.locator("#profileAdvancedDetails").evaluate(el => el.open), false, `[${label}] expected #profileAdvancedDetails collapsed by default`);
   assert.equal(await page.locator("#pMuscle").count(), 1, `[${label}] expected #pMuscle in profile calculator`);
   await page.click(`[data-tab="measures"] >> visible=true`);
   assert.equal(await page.locator("#measureSummaryGrid .stat-box").count(), 4, `[${label}] expected 4 summary cards`);
@@ -157,6 +159,49 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click("#restorePasteBtn");
   const status = await page.textContent("#backupStatus");
   assert.match(status, /Restauré \(1 repas, 1 mesure\)/, `[${label}] unexpected restore status: ${status}`);
+
+  // 9. Core 5-field profile save with defaults + auto-open advanced details on error + banner promotion
+  page.once("dialog", (d) => d.accept());
+  await page.click("#wipeDataBtn");
+  await page.click(`[data-tab="meta"] >> visible=true`);
+  await page.fill("#pAge", "31");
+  await page.fill("#pHeight", "178");
+  await page.fill("#pWeight", "82");
+  await page.fill("#pTargetWeight", "76");
+  // Trigger an advanced validation error while collapsed -> details should auto-open
+  await page.evaluate(() => {
+    const det = document.getElementById("profileAdvancedDetails");
+    det.open = false;
+    document.getElementById("pProtPerKg").value = "9.9";
+  });
+  await page.click("#saveProfileBtn");
+  assert.equal(await page.locator("#profileAdvancedDetails").evaluate(el => el.open), true, `[${label}] expected #profileAdvancedDetails to auto-open on advanced field error`);
+  // Fix advanced value, collapse details, and save using only the 5 core fields + defaults
+  await page.fill("#pProtPerKg", "2");
+  await page.evaluate(() => { document.getElementById("profileAdvancedDetails").open = false; });
+  await page.click("#saveProfileBtn");
+  await page.click(`[data-tab="dash"] >> visible=true`);
+  assert.match(await page.textContent("#kpiKcal"), /kcal/, `[${label}] expected dashboard KPI updated after saving 5 core fields`);
+
+  // Queue test: backupReminderBanner + phaseSuggestionBanner both qualify -> backup shows first, dismiss promotes phase suggestion
+  await page.evaluate(() => {
+    const d = new Date(Date.now() - 25 * 86400000).toISOString().slice(0, 10);
+    const prof = JSON.parse(localStorage.getItem("seche_profile"));
+    prof.startDate = d;
+    localStorage.setItem("seche_profile", JSON.stringify(prof));
+    localStorage.setItem("seche_phase_started_at", d);
+    localStorage.removeItem("seche_last_backup");
+    localStorage.removeItem("seche_backup_remind_dismissed");
+    localStorage.removeItem("seche_phase_suggest_dismissed");
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#backupReminderBanner:not(.hidden)");
+  await page.waitForSelector("#phaseSuggestionBanner.hidden");
+  assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected 1 visible banner before dismiss`);
+  await page.click("#reminderDismissBtn");
+  await page.waitForSelector("#backupReminderBanner.hidden");
+  await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
+  assert.equal(await page.locator("#tab-dash > .banner:not(.hidden)").count(), 1, `[${label}] expected 1 visible banner after promoting phase suggestion`);
 
   assert.deepEqual(errors, [], `[${label}] unexpected errors:\n${errors.join("\n")}`);
   await ctx.close();
