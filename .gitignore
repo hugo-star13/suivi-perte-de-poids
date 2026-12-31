@@ -3,3 +3,4 @@ Thumbs.db
 *.pdf
 sauvegarde_*.json
 suivi_poids_*.json
+node_modules/
