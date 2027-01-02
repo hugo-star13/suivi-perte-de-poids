@@ -597,6 +597,11 @@ label.batch-step-head { cursor: pointer; align-items: flex-start; }
   border-top: 1px solid var(--border);
   font-size: 0.86rem;
 }
+.batch-pick-group { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+.batch-pick-group legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: 0.9rem; }
+.batch-pick-group .batch-step-card { margin-bottom: 8px; }
+.batch-pick-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+#validateBatchBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ing-chips {
   display: flex;
   flex-wrap: wrap;

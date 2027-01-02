@@ -185,6 +185,46 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   const focusedId = await page.evaluate(() => document.activeElement?.getAttribute("data-step-id"));
   assert.equal(focusedId, stepId, `[${label}] expected checkbox focus to remain preserved`);
 
+  // 6b. Dish picker: only the selected dishes end up in the recipe checklist
+  const batchTitles = () => page.locator("#batchChecklist .batch-step-head strong").allTextContents();
+  assert.equal((await batchTitles()).length, 8, `[${label}] expected the 8 steps with every dish selected`);
+  await page.click("#editBatchSelectionBtn");
+  assert.equal(await page.locator("#batchPickerList [data-batch-slot]:checked").count(), 6);
+  assert.equal(await page.locator("#batchRecipeView").isVisible(), false);
+  await page.click('[data-batch-preset="none"]');
+  assert.equal(await page.locator("#validateBatchBtn").isDisabled(), true, `[${label}] expected empty selection to be refused`);
+  await page.click('[data-batch-preset="mains"]');
+  await page.click("#validateBatchBtn");
+  assert.equal((await batchTitles()).some(t => t.includes("Petit-déjeuner")), false, `[${label}] expected no breakfast step`);
+  assert.equal(await page.locator('#batchChecklist [data-step-id="s1"]').isChecked(), false, `[${label}] expected shared steps unticked after a change`);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "batchTitle");
+
+  await page.click("#editBatchSelectionBtn");
+  await page.click('[data-batch-preset="none"]');
+  await page.check('[data-batch-slot="a_lunch"]');
+  const pickerOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  assert.equal(pickerOverflow, false, `[${label}] expected no horizontal overflow in dish picker`);
+  await page.click("#validateBatchBtn");
+  const soloTitles = await batchTitles();
+  assert.deepEqual(soloTitles.map(t => t.split(".")[0]), ["1", "2", "3", "4"], `[${label}] unexpected steps: ${soloTitles.join(" | ")}`);
+  assert.match(soloTitles[2], /Lot A — Déjeuner/);
+  const soloTxt = await page.textContent("#batchRecipeView");
+  assert.ok(!/Lot B —|Lot B :|Dîner Lot|Four \d/.test(soloTxt), `[${label}] unselected dishes leaked into the recipe`);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("seche_batch_sel"))), ["a_lunch"]);
+
+  await page.click("#editBatchSelectionBtn");
+  await page.click('[data-batch-preset="none"]');
+  await page.check('[data-batch-slot="breakfast"]');
+  await page.click("#validateBatchBtn");
+  assert.equal((await batchTitles()).length, 1, `[${label}] expected a single breakfast step`);
+
+  // A new rotation brings new dishes, so the picker comes back with everything ticked
+  await page.click(`[data-tab="menu"] >> visible=true`);
+  await page.click("#genMenuBtn");
+  await page.click(`[data-tab="batch"] >> visible=true`);
+  assert.equal(await page.locator("#batchPicker").isVisible(), true, `[${label}] expected picker after a new rotation`);
+  assert.equal(await page.locator("#batchPickerList [data-batch-slot]:checked").count(), 6);
+
   // 7. Measures & multi-curve chart + profile musclePct field & error alert semantics
   await page.click(`[data-tab="meta"] >> visible=true`);
   assert.equal(await page.locator("#pMuscle").count(), 1, `[${label}] expected #pMuscle in profile calculator`);

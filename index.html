@@ -347,19 +347,35 @@
       <section class="tab" id="tab-batch">
         <div class="card">
           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-            <h2 style="margin:0;">Préparation du dimanche (Recettes &amp; Checklist)</h2>
-            <div class="pill-row" style="margin:0;">
+            <h2 id="batchTitle" tabindex="-1" style="margin:0;">Préparation du dimanche (Recettes &amp; Checklist)</h2>
+            <div class="pill-row hidden" id="batchViewActions" style="margin:0;">
+              <button class="secondary" id="editBatchSelectionBtn" type="button">Modifier les plats</button>
               <button class="secondary" id="toggleAllBatchDetailsBtn" type="button">Tout replier</button>
               <button class="secondary" id="resetBatchBtn" type="button">Réinitialiser les coches</button>
             </div>
           </div>
           <div class="pill-row" id="batchPhasePills" role="group" aria-label="Phase pour adapter le batch cooking"></div>
           <p class="phase-note" id="batchPhaseHint"></p>
+          <div id="batchPicker">
+            <p class="muted" style="margin:0 0 10px;">Cochez les plats de la semaine que vous voulez cuisiner, puis validez : pesées, cuissons et boîtes ne tiendront compte que de ceux-là.</p>
+            <div class="pill-row" id="batchPresets" role="group" aria-label="Sélection rapide des plats">
+              <button class="secondary" data-batch-preset="all" type="button">Tous les plats</button>
+              <button class="secondary" data-batch-preset="mains" type="button">Déjeuners et dîners</button>
+              <button class="secondary" data-batch-preset="none" type="button">Tout décocher</button>
+            </div>
+            <div id="batchPickerList"></div>
+            <div class="batch-pick-footer">
+              <span class="muted nums" id="batchPickerCount" aria-live="polite"></span>
+              <button class="action" id="validateBatchBtn" type="button">Valider la sélection</button>
+            </div>
+          </div>
+          <div id="batchRecipeView" class="hidden">
           <p class="muted" id="batchMetaTxt" style="margin:0 0 8px;">Rotation active — cuissons en parallèle.</p>
           <p class="muted" style="margin:0 0 8px;">Chaque étape contient ses produits, ses quantités exactes (<strong>×3</strong> Lot A, <strong>×4</strong> Lot B, <strong>×7</strong> petits-déj/collations) et sa recette complète.</p>
           <div class="muted nums" id="batchProgTxt" aria-live="polite">0 / 0 étapes cochées</div>
           <div class="bar" style="margin-bottom:14px;"><span id="batchProgBar" style="width:0%"></span></div>
           <div id="batchChecklist"></div>
+          </div>
         </div>
       </section>
 
