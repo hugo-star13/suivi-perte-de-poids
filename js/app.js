@@ -38,7 +38,10 @@ import {
   breakfastRotations,
   snackRotations,
   STARCH_KEYWORDS,
+  BATCH_SLOTS,
   getActiveMenuRotation,
+  getBatchDishes,
+  estimateBatchMinutes,
   getPhaseAdjustedQty,
   getScaledRecipeMacros,
   summarizeIngredients,
@@ -70,6 +73,7 @@ import {
   loadInitialMeals,
   loadInitialMeasures,
   loadInitialSteps,
+  loadInitialBatchSelection,
   loadInitialSavedFoods,
   loadLastBackupIso,
   loadDemoModeFlag,
@@ -112,6 +116,7 @@ let rotationIdx = 0;
 let meals = [];
 let measures = [];
 let checkedSteps = {};
+let batchSelection = null; // validated slot ids, null until the user picks dishes for this rotation
 let savedFoods = [];
 let lastBackupIso = "";
 let isDemoMode = false;
@@ -133,6 +138,7 @@ const selectedMetrics = new Set(["weight"]);
 let weightChartRange = "all";
 let calReportRange = "7d";
 let batchDetailsExpanded = true;
+let batchDraft = null; // Set of slot ids while the dish picker is open
 const foodSearchCache = new Map();
 let lastFoodResults = [];
 let foodSearchInFlight = false;
@@ -155,6 +161,7 @@ function getStateSnapshot() {
     meals,
     measures,
     checkedSteps,
+    batchSelection,
     savedFoods,
     lastBackupIso,
     isDemoMode
@@ -173,11 +180,17 @@ const STORAGE_KEY_LABELS = {
   [STORAGE_KEYS.meals]: "Journal des repas",
   [STORAGE_KEYS.measures]: "Mesures et pesées",
   [STORAGE_KEYS.checkedSteps]: "Checklist batch",
+  [STORAGE_KEYS.batchSelection]: "Plats du batch",
   [STORAGE_KEYS.savedFoods]: "Aliments favoris"
 };
 
 function formatStorageKeyLabels(keys) {
   return Array.from(new Set(keys.map(k => STORAGE_KEY_LABELS[k] || k))).join(", ");
+}
+
+function setBatchSelection(selection) {
+  batchSelection = selection;
+  batchDraft = null;
 }
 
 function scrollAppToTop() {
@@ -579,6 +592,7 @@ function loadDemoData() {
   measures = snap.measures;
   invalidateMeasuresCache();
   checkedSteps = snap.checkedSteps;
+  setBatchSelection(snap.batchSelection);
   savedFoods = snap.savedFoods;
   lastBackupIso = "";
   isDemoMode = true;
@@ -607,6 +621,7 @@ function clearDemoData(confirmNeeded = true) {
   measures = [];
   invalidateMeasuresCache();
   checkedSteps = {};
+  setBatchSelection(null);
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
@@ -1064,6 +1079,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", () => {
       measures = [];
       invalidateMeasuresCache();
       checkedSteps = {};
+      setBatchSelection(null);
       savedFoods = [];
       lastBackupIso = "";
       isDemoMode = false;
@@ -1111,6 +1127,7 @@ document.getElementById("resetProfileBtn").addEventListener("click", () => {
     measures = [];
     invalidateMeasuresCache();
     checkedSteps = {};
+    setBatchSelection(null);
     savedFoods = [];
     lastBackupIso = "";
     isDemoMode = false;
@@ -1561,31 +1578,46 @@ function updateBatchProgressOnly() {
   });
 }
 
+function formatBatchDuration(min) {
+  if (min < 60) return `~${min} min`;
+  const rest = min % 60;
+  return `~${Math.floor(min / 60)} h${rest ? ` ${String(rest).padStart(2, "0")}` : ""}`;
+}
+
 function renderBatchChecklist(rot) {
   const phase = getActivePhase(metaPhase);
-  const a = rot.ordered[0];
-  const b = rot.ordered[1];
-  const batchGroups = [
-    { ingredients: a.lunch.ingredients, mult: 3, recipe: a.lunch },
-    { ingredients: a.dinner.ingredients, mult: 3, recipe: a.dinner },
-    { ingredients: b.lunch.ingredients, mult: 4, recipe: b.lunch },
-    { ingredients: b.dinner.ingredients, mult: 4, recipe: b.dinner }
-  ];
-  const starchGroups = batchGroups.map(grp => ({
-    mult: grp.mult,
-    recipe: grp.recipe,
-    ingredients: grp.ingredients.filter(ing => STARCH_KEYWORDS.some(kw => ing.item.toLowerCase().includes(kw)))
-  })).filter(grp => grp.ingredients.length > 0);
+  const dishes = getBatchDishes(rot, batchSelection);
+  const mains = dishes.filter(d => d.lotIdx !== null);
+  const light = dishes.filter(d => d.lotIdx === null);
+  const bySlot = new Map(dishes.map(d => [d.id, d.recipe]));
+  const lots = rot.ordered
+    .map((lot, idx) => ({ id: lot.id, mult: idx === 0 ? 3 : 4, dishes: mains.filter(d => d.lotIdx === idx) }))
+    .filter(lot => lot.dishes.length > 0);
+  const batchGroups = mains.map(d => ({ ingredients: d.recipe.ingredients, mult: d.mult, recipe: d.recipe }));
+  const pickStarches = (recipe) =>
+    recipe.ingredients.filter(ing => STARCH_KEYWORDS.some(kw => ing.item.toLowerCase().includes(kw)));
+  const starchGroups = batchGroups
+    .map(grp => ({ mult: grp.mult, recipe: grp.recipe, ingredients: pickStarches(grp.recipe) }))
+    .filter(grp => grp.ingredients.length > 0);
+  const starchByLot = lots
+    .map(lot => ({ id: lot.id, names: lot.dishes.flatMap(d => pickStarches(d.recipe).map(ing => ing.item.toLowerCase())) }))
+    .filter(lot => lot.names.length > 0)
+    .map(lot => `Lot ${lot.id} : ${lot.names.join(" + ")}`)
+    .join(" · ");
 
   const ovenTemps = Array.from(new Set(
-    [a.lunch, a.dinner, b.lunch, b.dinner].map(d => d.tempC).filter(t => typeof t === "number" && t > 0)
+    mains.map(d => d.recipe.tempC).filter(t => typeof t === "number" && t > 0)
   )).sort((x, y) => x - y);
   const ovenTxt = ovenTemps.length
     ? `Préchauffer le four à ${ovenTemps.map(t => t + " °C").join(" puis ")} et chemiser les plaques de cuisson.`
-    : "Sortir poêles, casseroles, panier vapeur et boîtes hermétiques (pas de four requis sur cette rotation).";
+    : "Sortir poêles, casseroles, panier vapeur et boîtes hermétiques (pas de four requis pour cette sélection).";
 
+  const scopeTxt = [
+    ...lots.map(lot => `Lot ${lot.id} (×${lot.mult})`),
+    ...light.map(d => `${d.id === "breakfast" ? "Petit-déj" : "Collation"} (×${d.mult})`)
+  ].join(" + ");
   document.getElementById("batchMetaTxt").textContent =
-    `Rotation #${rotationIdx + 1} · Phase ${phase.label} · Lot A (×3 j) + Lot B (×4 j) + Petit-déj/Collation (×7 j) · Durée parallèle estimée : ~1 h 15 – 1 h 30.`;
+    `Rotation #${rotationIdx + 1} · Phase ${phase.label} · ${dishes.length} plat${dishes.length > 1 ? "s" : ""} sur ${BATCH_SLOTS.length} · ${scopeTxt} · Durée parallèle estimée : ${formatBatchDuration(estimateBatchMinutes(dishes))}.`;
 
   const boxChip = (mult, label, dish, isLotB) => {
     if (dishHasTuna(dish)) {
@@ -1594,75 +1626,64 @@ function renderBatchChecklist(rot) {
     const suffix = isLotB ? "(frigo / congél. si > 3 j)" : "(frigo)";
     return `<span class="ing-chip nums">${mult} boîtes ${escapeHtml(label)} ${suffix}</span>`;
   };
+  const mealLabel = (d) => d.meal === "lunch" ? "Déjeuner" : "Dîner";
+  const recipeBlock = (slot, mult, stepPrefix, lotGroup, label = `Voir / masquer la recette complète (×${mult})`) =>
+    bySlot.has(slot) ? renderInlineRecipeBlock(label, mult, bySlot.get(slot), batchDetailsExpanded, stepPrefix, lotGroup) : "";
+  const recipeStep = (slot, title, mult, html) => {
+    const recipe = bySlot.get(slot);
+    return recipe && {
+      title: `${title} (×${mult}, ${recipe.prepMin + recipe.cookMin} min)`,
+      summary: recipe.title,
+      isRecipeLot: true,
+      extraHtml: html
+    };
+  };
+  // 15 min for the 4 main dishes, scaled down for smaller sessions
+  const handlingMin = Math.max(5, Math.round((15 * mains.length / 4) / 5) * 5);
 
+  // Step ids stay tied to their dish (they key the saved ticks); only the displayed numbers follow the selection.
   const steps = [
-    {
+    mains.length > 0 && {
       id: "s1",
-      title: "1. Mise en place, pesées & préchauffage (~15 min)",
-      summary: `${ovenTxt} Produits bruts à sortir et peser pour Lots A (×3) et B (×4) :`,
+      title: `Mise en place, pesées & préchauffage (~${handlingMin} min)`,
+      summary: `${ovenTxt} Produits bruts à sortir et peser pour ${lots.map(lot => `Lot ${lot.id} (×${lot.mult})`).join(" et ")} :`,
       extraHtml: `<div class="batch-step-body">${renderIngChips(batchGroups)}</div>`
     },
-    {
+    starchGroups.length > 0 && {
       id: "s2",
-      title: "2. Féculents & bases longues (~20–30 min)",
-      summary: `Lancer en parallèle la cuisson des féculents (Lot A : ${a.carbs} · Lot B : ${b.carbs}) :`,
+      title: "Féculents & bases longues",
+      summary: `Lancer en parallèle la cuisson des féculents (${starchByLot}) :`,
       extraHtml: `<div class="batch-step-body">${renderStarchCookingGuide(starchGroups)}</div>`
     },
-    {
-      id: "s3",
-      title: `3. Lot A — Déjeuner (×3, ${a.lunch.prepMin + a.lunch.cookMin} min)`,
-      summary: a.lunch.title,
-      extraHtml: renderInlineRecipeBlock("Voir / masquer la recette complète (×3)", 3, a.lunch, batchDetailsExpanded, "s3", "s3")
-    },
-    {
-      id: "s4",
-      title: `4. Lot A — Dîner (×3, ${a.dinner.prepMin + a.dinner.cookMin} min)`,
-      summary: a.dinner.title,
-      extraHtml: renderInlineRecipeBlock("Voir / masquer la recette complète (×3)", 3, a.dinner, batchDetailsExpanded, "s4", "s4")
-    },
-    {
-      id: "s5",
-      title: `5. Lot B — Déjeuner (×4, ${b.lunch.prepMin + b.lunch.cookMin} min)`,
-      summary: b.lunch.title,
-      extraHtml: renderInlineRecipeBlock("Voir / masquer la recette complète (×4)", 4, b.lunch, batchDetailsExpanded, "s5", "s5")
-    },
-    {
-      id: "s6",
-      title: `6. Lot B — Dîner (×4, ${b.dinner.prepMin + b.dinner.cookMin} min)`,
-      summary: b.dinner.title,
-      extraHtml: renderInlineRecipeBlock("Voir / masquer la recette complète (×4)", 4, b.dinner, batchDetailsExpanded, "s6", "s6")
-    },
-    {
+    { id: "s3", ...recipeStep("a_lunch", "Lot A — Déjeuner", 3, recipeBlock("a_lunch", 3, "s3", "s3")) },
+    { id: "s4", ...recipeStep("a_dinner", "Lot A — Dîner", 3, recipeBlock("a_dinner", 3, "s4", "s4")) },
+    { id: "s5", ...recipeStep("b_lunch", "Lot B — Déjeuner", 4, recipeBlock("b_lunch", 4, "s5", "s5")) },
+    { id: "s6", ...recipeStep("b_dinner", "Lot B — Dîner", 4, recipeBlock("b_dinner", 4, "s6", "s6")) },
+    mains.length > 0 && {
       id: "s7",
-      title: "7. Refroidissement & mise en boîtes (~15 min)",
+      title: `Refroidissement & mise en boîtes (~${handlingMin} min)`,
       summary: "Répartir en contenants peu profonds, laisser tiédir < 30–60 min et réfrigérer sous 2 h (≤ 4 °C).",
       extraHtml: `<div class="batch-step-body"><div class="ing-chips">
-        ${boxChip(3, "Déjeuner Lot A", a.lunch, false)}
-        ${boxChip(3, "Dîner Lot A", a.dinner, false)}
-        ${boxChip(4, "Déjeuner Lot B", b.lunch, true)}
-        ${boxChip(4, "Dîner Lot B", b.dinner, true)}
+        ${mains.map(d => boxChip(d.mult, `${mealLabel(d)} Lot ${rot.ordered[d.lotIdx].id}`, d.recipe, d.lotIdx === 1)).join("")}
       </div></div>`
     },
-    {
+    light.length > 0 && {
       id: "s8",
-      title: "8. Bases Petit-déjeuner (×7) & Collations (×7) (~10 min)",
-      summary: `${rot.breakfast.name} · ${rot.snack.name}`,
+      title: `Bases ${light.map(d => `${d.id === "breakfast" ? "Petit-déjeuner" : "Collations"} (×${d.mult})`).join(" & ")} (~${light.reduce((sum, d) => sum + d.recipe.prepMin, 0)} min)`,
+      summary: light.map(d => d.recipe.name).join(" · "),
+      isRecipeLot: true,
       extraHtml:
-        renderInlineRecipeBlock(`Petit-déjeuner — ${rot.breakfast.name} (×7)`, 7, rot.breakfast, batchDetailsExpanded, "s8_bf", "s8") +
-        renderInlineRecipeBlock(`Collation — ${rot.snack.name} (×7)`, 7, rot.snack, batchDetailsExpanded, "s8_sn", "s8")
+        recipeBlock("breakfast", 7, "s8_bf", "s8", `Petit-déjeuner — ${rot.breakfast.name} (×7)`) +
+        recipeBlock("snack", 7, "s8_sn", "s8", `Collation — ${rot.snack.name} (×7)`)
     }
-  ];
+  ].filter(s => s && s.title);
 
   document.getElementById("toggleAllBatchDetailsBtn").textContent = batchDetailsExpanded ? "Tout replier" : "Tout déplier";
-  document.getElementById("batchChecklist").innerHTML = steps.map(s => {
-    const isRecipeLot = ["s3", "s4", "s5", "s6", "s8"].includes(s.id);
-    const recipeStepsTotal = s.id === "s8"
-      ? rot.breakfast.steps.length + rot.snack.steps.length
-      : (s.id === "s3" ? a.lunch.steps.length : s.id === "s4" ? a.dinner.steps.length : s.id === "s5" ? b.lunch.steps.length : b.dinner.steps.length);
-    const lotProg = isRecipeLot ? `<span class="recipe-badge nums" data-lot-prog="${s.id}">0 / ${recipeStepsTotal}</span>` : "";
-    const head = isRecipeLot
-      ? `<div class="batch-step-head"><span class="batch-step-head-txt"><strong>${escapeHtml(s.title)}</strong><span class="step-meta">${escapeHtml(s.summary)}</span></span>${lotProg}</div>`
-      : `<label class="batch-step-head"><input type="checkbox" data-step-id="${escapeHtml(s.id)}" ${checkedSteps[s.id] ? "checked" : ""} /><span class="batch-step-head-txt"><strong>${escapeHtml(s.title)}</strong><span class="step-meta">${escapeHtml(s.summary)}</span></span></label>`;
+  document.getElementById("batchChecklist").innerHTML = steps.map((s, idx) => {
+    const headTxt = `<span class="batch-step-head-txt"><strong>${idx + 1}. ${escapeHtml(s.title)}</strong><span class="step-meta">${escapeHtml(s.summary)}</span></span>`;
+    const head = s.isRecipeLot
+      ? `<div class="batch-step-head">${headTxt}<span class="recipe-badge nums" data-lot-prog="${s.id}"></span></div>`
+      : `<label class="batch-step-head"><input type="checkbox" data-step-id="${escapeHtml(s.id)}" ${checkedSteps[s.id] ? "checked" : ""} />${headTxt}</label>`;
     return `<div class="batch-step-card">${head}${s.extraHtml}</div>`;
   }).join("");
   updateBatchProgressOnly();
@@ -1678,8 +1699,84 @@ function renderMenuTab() {
 function renderBatchTab() {
   syncPhasePills("batch");
   const rot = getActiveMenuRotation(rotationIdx);
-  renderBatchChecklist(rot);
+  const picking = batchSelection === null || batchDraft !== null;
+  document.getElementById("batchPicker").classList.toggle("hidden", !picking);
+  document.getElementById("batchRecipeView").classList.toggle("hidden", picking);
+  document.getElementById("batchViewActions").classList.toggle("hidden", picking);
+  if (picking) renderBatchPicker(rot);
+  else renderBatchChecklist(rot);
 }
+
+function renderBatchPicker(rot) {
+  if (!batchDraft) batchDraft = new Set(batchSelection || BATCH_SLOTS.map(s => s.id));
+  const groups = [
+    ...rot.ordered.map((lot, idx) => ({ title: `Lot ${lot.id} — ${lot.days}`, lotIdx: idx })),
+    { title: "Petit-déjeuner et collation — 7 jours", lotIdx: null }
+  ];
+  const labels = { lunch: "Déjeuner", dinner: "Dîner", breakfast: "Petit-déjeuner", snack: "Collation" };
+  const dishes = getBatchDishes(rot, BATCH_SLOTS.map(s => s.id));
+  document.getElementById("batchPickerList").innerHTML = groups.map(g => `<fieldset class="batch-pick-group">
+    <legend>${escapeHtml(g.title)}</legend>
+    ${dishes.filter(d => d.lotIdx === g.lotIdx).map(d => {
+      const min = d.recipe.prepMin + (d.recipe.cookMin || 0);
+      return `<div class="batch-step-card"><label class="batch-step-head"><input type="checkbox" data-batch-slot="${d.id}" /><span class="batch-step-head-txt"><strong>${labels[d.meal]} — ${escapeHtml(d.recipe.title || d.recipe.name)}</strong><span class="step-meta nums">×${d.mult} portions · ${min} min · ${escapeHtml(formatMacrosBadge(getScaledRecipeMacros(d.recipe, metaPhase)))}</span></span></label></div>`;
+    }).join("")}
+  </fieldset>`).join("");
+  syncBatchPicker();
+}
+
+function syncBatchPicker() {
+  document.querySelectorAll("#batchPickerList [data-batch-slot]").forEach(input => {
+    input.checked = batchDraft.has(input.dataset.batchSlot);
+  });
+  const dishes = getBatchDishes(getActiveMenuRotation(rotationIdx), [...batchDraft]);
+  const n = dishes.length;
+  document.getElementById("batchPickerCount").textContent = n
+    ? `${n} plat${n > 1 ? "s" : ""} sélectionné${n > 1 ? "s" : ""} · ${formatBatchDuration(estimateBatchMinutes(dishes))}`
+    : "Sélectionnez au moins un plat pour valider.";
+  document.getElementById("validateBatchBtn").disabled = n === 0;
+}
+
+function showBatchView() {
+  renderBatchTab();
+  scrollAppToTop();
+  document.getElementById("batchTitle").focus({ preventScroll: true });
+}
+
+document.getElementById("batchPickerList").addEventListener("change", (e) => {
+  const slot = e.target.dataset.batchSlot;
+  if (!slot) return;
+  if (e.target.checked) batchDraft.add(slot);
+  else batchDraft.delete(slot);
+  syncBatchPicker();
+});
+
+document.getElementById("batchPresets").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-batch-preset]");
+  if (!btn) return;
+  const preset = btn.dataset.batchPreset;
+  batchDraft = new Set(BATCH_SLOTS
+    .filter(s => preset === "all" || (preset === "mains" && s.lotIdx !== null))
+    .map(s => s.id));
+  syncBatchPicker();
+});
+
+document.getElementById("validateBatchBtn").addEventListener("click", () => {
+  const next = BATCH_SLOTS.map(s => s.id).filter(id => batchDraft.has(id));
+  if (!next.length) return;
+  // Shared steps (weighing, starches, boxing) cover other ingredients once the dishes change
+  const changed = batchSelection !== null && batchSelection.join() !== next.join();
+  if (changed) ["s1", "s2", "s7"].forEach(id => { delete checkedSteps[id]; });
+  setBatchSelection(next);
+  const saved = persistState(changed ? ["batchSelection", "checkedSteps"] : ["batchSelection"]);
+  showBatchView();
+  if (saved.ok) toast(`Batch prêt : ${next.length} plat${next.length > 1 ? "s" : ""}`);
+});
+
+document.getElementById("editBatchSelectionBtn").addEventListener("click", () => {
+  batchDraft = new Set(batchSelection);
+  showBatchView();
+});
 
 document.getElementById("toggleAllBatchDetailsBtn").addEventListener("click", () => {
   batchDetailsExpanded = !batchDetailsExpanded;
@@ -1705,7 +1802,8 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 });
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
-  const saved = persistState(["rotationIdx"]);
+  setBatchSelection(null);
+  const saved = persistState(["rotationIdx", "batchSelection"]);
   markTabsDirty("menu", "batch", "log");
   renderActiveTab(true);
   if (saved.ok) toast("Nouvelle rotation générée");
@@ -2808,6 +2906,7 @@ function applyBackupObject(obj) {
   measures = valid.measures;
   invalidateMeasuresCache();
   checkedSteps = valid.checkedSteps;
+  setBatchSelection(valid.batchSelection);
   savedFoods = valid.savedFoods;
   lastBackupIso = valid.exportedAt;
   isDemoMode = false;
@@ -3067,6 +3166,7 @@ document.getElementById("wipeDataBtn").addEventListener("click", async () => {
   measures = [];
   invalidateMeasuresCache();
   checkedSteps = {};
+  setBatchSelection(null);
   savedFoods = [];
   lastBackupIso = "";
   isDemoMode = false;
@@ -3102,6 +3202,7 @@ function reloadFromStorage(fromStorageEvent = false) {
   measures = loadInitialMeasures();
   invalidateMeasuresCache();
   checkedSteps = loadInitialSteps();
+  setBatchSelection(loadInitialBatchSelection());
   savedFoods = loadInitialSavedFoods();
   lastBackupIso = loadLastBackupIso();
   isDemoMode = loadDemoModeFlag();

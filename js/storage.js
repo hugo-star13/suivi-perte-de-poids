@@ -7,6 +7,7 @@ import {
   validateMealEntry
 } from "./calculator.js";
 import { normalizeSavedFood } from "./off.js";
+import { normalizeBatchSelection } from "./recipes.js";
 
 export const STORAGE_KEYS = {
   profile: "seche_profile",
@@ -18,6 +19,7 @@ export const STORAGE_KEYS = {
   meals: "seche_meals",
   measures: "seche_measures",
   checkedSteps: "seche_batch_chk",
+  batchSelection: "seche_batch_sel",
   savedFoods: "seche_food_favorites",
   lastBackup: "seche_last_backup",
   theme: "seche_theme",
@@ -36,6 +38,7 @@ export const SYNC_STORAGE_KEYS = new Set([
   STORAGE_KEYS.meals,
   STORAGE_KEYS.measures,
   STORAGE_KEYS.checkedSteps,
+  STORAGE_KEYS.batchSelection,
   STORAGE_KEYS.savedFoods,
   STORAGE_KEYS.lastBackup,
   STORAGE_KEYS.theme,
@@ -52,6 +55,7 @@ const WIPE_STORAGE_KEYS = [
   STORAGE_KEYS.meals,
   STORAGE_KEYS.measures,
   STORAGE_KEYS.checkedSteps,
+  STORAGE_KEYS.batchSelection,
   STORAGE_KEYS.savedFoods,
   STORAGE_KEYS.lastBackup,
   STORAGE_KEYS.theme,
@@ -283,6 +287,10 @@ export function loadInitialSteps() {
   return clean;
 }
 
+export function loadInitialBatchSelection() {
+  return normalizeBatchSelection(safeStorageGetJson(STORAGE_KEYS.batchSelection, null));
+}
+
 export function loadInitialSavedFoods() {
   const saved = safeStorageGetJson(STORAGE_KEYS.savedFoods, []);
   if (!Array.isArray(saved)) return [];
@@ -308,6 +316,7 @@ const ALL_PERSISTED_STATE_KEYS = [
   "meals",
   "measures",
   "checkedSteps",
+  "batchSelection",
   "savedFoods",
   "demoMode",
   "lastBackup"
@@ -347,6 +356,13 @@ const STATE_KEY_WRITERS = {
   },
   checkedSteps: (state, writeOrSkip) => {
     writeOrSkip(STORAGE_KEYS.checkedSteps, JSON.stringify(state.checkedSteps));
+  },
+  batchSelection: (state, writeOrSkip) => {
+    if (state.batchSelection) {
+      writeOrSkip(STORAGE_KEYS.batchSelection, JSON.stringify(state.batchSelection));
+    } else {
+      safeStorageRemove(STORAGE_KEYS.batchSelection);
+    }
   },
   savedFoods: (state, writeOrSkip) => {
     writeOrSkip(STORAGE_KEYS.savedFoods, JSON.stringify(state.savedFoods || []));
@@ -401,6 +417,7 @@ function buildIdbSnapshot(state) {
     meals: state.meals,
     measures: state.measures,
     checkedSteps: state.checkedSteps,
+    batchSelection: state.batchSelection || null,
     savedFoods: state.savedFoods || [],
     lastBackupIso: state.lastBackupIso || ""
   };
@@ -652,6 +669,7 @@ async function readValidatedIdbSnapshot() {
       meals: Array.isArray(snap.meals) ? snap.meals : [],
       measures: Array.isArray(snap.measures) ? snap.measures : [],
       checkedSteps: snap.checkedSteps || {},
+      batchSelection: snap.batchSelection || null,
       savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : []
     }
   }, DEFAULT_PROFILE, "avg");
@@ -672,6 +690,8 @@ function writeValidatedSnapshotToLocal(valid, lastBackupIso) {
   trySet(STORAGE_KEYS.meals, JSON.stringify(valid.meals));
   trySet(STORAGE_KEYS.measures, JSON.stringify(valid.measures));
   trySet(STORAGE_KEYS.checkedSteps, JSON.stringify(valid.checkedSteps));
+  if (valid.batchSelection) trySet(STORAGE_KEYS.batchSelection, JSON.stringify(valid.batchSelection));
+  else safeStorageRemove(STORAGE_KEYS.batchSelection);
   trySet(STORAGE_KEYS.savedFoods, JSON.stringify(valid.savedFoods));
   if (lastBackupIso) trySet(STORAGE_KEYS.lastBackup, lastBackupIso);
   else safeStorageRemove(STORAGE_KEYS.lastBackup);
@@ -763,6 +783,7 @@ export function buildBackupObject(state) {
       meals: state.meals,
       measures: state.measures,
       checkedSteps: state.checkedSteps,
+      batchSelection: state.batchSelection || null,
       savedFoods: Array.isArray(state.savedFoods) ? state.savedFoods : []
     }
   };
@@ -839,6 +860,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
     meals: cleanMeals,
     measures: cleanMeasures,
     checkedSteps: cleanSteps,
+    batchSelection: normalizeBatchSelection(d.batchSelection),
     savedFoods: cleanSavedFoods,
     exportedAt: rawExportedAt || new Date().toISOString()
   };

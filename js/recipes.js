@@ -1071,6 +1071,37 @@ export function getActiveMenuRotation(rotationIdx) {
   };
 }
 
+export const BATCH_SLOTS = [
+  { id: "a_lunch", lotIdx: 0, meal: "lunch", mult: 3 },
+  { id: "a_dinner", lotIdx: 0, meal: "dinner", mult: 3 },
+  { id: "b_lunch", lotIdx: 1, meal: "lunch", mult: 4 },
+  { id: "b_dinner", lotIdx: 1, meal: "dinner", mult: 4 },
+  { id: "breakfast", lotIdx: null, meal: "breakfast", mult: 7 },
+  { id: "snack", lotIdx: null, meal: "snack", mult: 7 }
+];
+
+// Returns the known slot ids in canonical order, or null when nothing valid is selected.
+export function normalizeBatchSelection(raw) {
+  if (!Array.isArray(raw)) return null;
+  const ids = BATCH_SLOTS.map(s => s.id).filter(id => raw.includes(id));
+  return ids.length ? ids : null;
+}
+
+export function getBatchDishes(rot, selection) {
+  return BATCH_SLOTS.filter(s => selection.includes(s.id)).map(s => ({
+    ...s,
+    recipe: s.lotIdx === null ? rot[s.meal] : rot.ordered[s.lotIdx][s.meal]
+  }));
+}
+
+// Preparations are done one after the other while the cooking overlaps.
+export function estimateBatchMinutes(dishes) {
+  if (!dishes.length) return 0;
+  const prep = dishes.reduce((sum, d) => sum + d.recipe.prepMin, 0);
+  const cook = Math.max(...dishes.map(d => d.recipe.cookMin || 0));
+  return Math.max(5, Math.round((prep + cook) / 5) * 5);
+}
+
 export function getIngredientCategory(itemName) {
   const low = String(itemName || "").toLowerCase();
   if (CARB_SCALE_KEYWORDS.some(kw => low.includes(kw))) return "carb";

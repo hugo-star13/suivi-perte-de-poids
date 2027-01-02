@@ -23,6 +23,11 @@ import {
 } from "../js/calculator.js";
 import {
   mainBatches,
+  BATCH_SLOTS,
+  getActiveMenuRotation,
+  getBatchDishes,
+  normalizeBatchSelection,
+  estimateBatchMinutes,
   breakfastRotations,
   snackRotations,
   getIngredientCategory,
@@ -249,6 +254,35 @@ test("demo snapshot contains valid meals, measures and chia recipes", () => {
   snap.measures.forEach((m, i) => validateMeasureEntry(m, i));
   assert.equal(mainBatches.length, 4);
   assert.equal(snackRotations.length, 4);
+});
+
+test("batch selection keeps only the chosen dishes with their lot multiplier", () => {
+  const rot = getActiveMenuRotation(0);
+  const all = getBatchDishes(rot, BATCH_SLOTS.map(s => s.id));
+  assert.deepEqual(all.map(d => d.mult), [3, 3, 4, 4, 7, 7]);
+  assert.equal(all[3].recipe, rot.ordered[1].dinner);
+  assert.equal(all[4].recipe, rot.breakfast);
+
+  const one = getBatchDishes(rot, ["b_lunch"]);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].recipe, rot.ordered[1].lunch);
+  assert.equal(one[0].mult, 4);
+
+  assert.equal(estimateBatchMinutes([]), 0);
+  assert.ok(estimateBatchMinutes(one) < estimateBatchMinutes(all));
+  assert.ok(estimateBatchMinutes(getBatchDishes(rot, ["snack"])) >= 5);
+});
+
+test("batch selection is sanitized and survives a backup round-trip", () => {
+  assert.equal(normalizeBatchSelection(null), null);
+  assert.equal(normalizeBatchSelection([]), null);
+  assert.equal(normalizeBatchSelection(["nope", 3]), null);
+  assert.deepEqual(normalizeBatchSelection(["snack", "x", "a_lunch", "a_lunch"]), ["a_lunch", "snack"]);
+
+  const backup = buildBackupObject(makeSampleState({ batchSelection: ["a_dinner"] }));
+  assert.deepEqual(validateBackupObject(JSON.parse(JSON.stringify(backup))).batchSelection, ["a_dinner"]);
+  delete backup.data.batchSelection;
+  assert.equal(validateBackupObject(backup).batchSelection, null);
 });
 
 test("computeTargets clamps calories at 1200 kcal floor on extreme deficit", () => {
@@ -1344,7 +1378,7 @@ function makeSampleState(overrides = {}) {
   };
 }
 
-test("persistStateKeys writes only requested keys and persistStateKeys(state) falls back to all 11 keys", async () => {
+test("persistStateKeys writes only requested keys and persistStateKeys(state) falls back to all 12 keys", async () => {
   const origLS = globalThis.localStorage;
   const origIDB = globalThis.indexedDB;
   const mocks = createStorageAndIdbMocks();
@@ -1363,13 +1397,14 @@ test("persistStateKeys writes only requested keys and persistStateKeys(state) fa
     mocks.setCalls.length = 0;
     mocks.removeCalls.length = 0;
 
-    // Omitting keys falls back to writing/removing all 11 persisted keys
+    // Omitting keys falls back to writing/removing all 12 persisted keys
     persistStateKeys(state);
     const touched = new Set([
       ...mocks.setCalls.map(c => c.key),
       ...mocks.removeCalls
     ]);
-    assert.equal(touched.size, 11);
+    assert.equal(touched.size, 12);
+    assert.ok(touched.has(STORAGE_KEYS.batchSelection));
     assert.ok(touched.has(STORAGE_KEYS.profile));
     assert.ok(touched.has(STORAGE_KEYS.checkedSteps));
     assert.ok(touched.has(STORAGE_KEYS.demoMode));

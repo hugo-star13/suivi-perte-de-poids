@@ -1,5 +1,5 @@
 import { getTodayYmd, addDaysYmd } from "./utils.js";
-import { mainBatches, breakfastRotations, snackRotations } from "./recipes.js";
+import { mainBatches, breakfastRotations, snackRotations, BATCH_SLOTS } from "./recipes.js";
 
 /**
  * Generates strictly fictional, non-personal demo data relative to today
@@ -207,6 +207,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
     meals,
     measures,
     checkedSteps,
+    batchSelection: BATCH_SLOTS.map(s => s.id),
     savedFoods,
     lastBackupIso: "",
     isDemoMode: true
