@@ -9,6 +9,7 @@ import {
 } from "./utils.js";
 import {
   computeTargets,
+  getTargetForDate,
   computeWeightTrendSeries,
   getProfileLeanKg,
   getProfileMusclePct,
@@ -67,6 +68,25 @@ function renderChartLegend(legendEl, activeKeys, visibleSeries, visibleTrendSeri
     items.push(`<span class="legend-item"><span class="nums">Réf. Muscle : ${escapeHtml(formatDec(profileMusclePct, 1))} %</span></span>`);
   }
   legendEl.innerHTML = items.join("");
+}
+
+// Phones get a viewBox as wide as the card, so labels keep their real size instead of being scaled down.
+function getChartWidth(svgEl, pointCount) {
+  const wrap = typeof svgEl.closest === "function" ? svgEl.closest(".chart-scroll") : null;
+  const available = wrap ? wrap.clientWidth : 0;
+  const width = available > 0 && available < 520
+    ? Math.min(640, Math.max(available, 80 + pointCount * 14))
+    : 640;
+  if (svgEl.style) svgEl.style.minWidth = width < 640 || available < 520 ? `${width}px` : "";
+  return width;
+}
+
+function scrollChartTo(svgEl, el) {
+  const wrap = typeof svgEl.closest === "function" ? svgEl.closest(".chart-scroll") : null;
+  if (!wrap || !el || wrap.scrollWidth <= wrap.clientWidth) return;
+  const box = el.getBoundingClientRect();
+  const wrapBox = wrap.getBoundingClientRect();
+  wrap.scrollLeft += box.left + box.width / 2 - (wrapBox.left + wrapBox.width / 2);
 }
 
 const chartControllers = new WeakMap();
@@ -269,6 +289,7 @@ function syncChartController(svgEl, { readoutEl = null, announcerEl = null, defa
   if (readoutEl && activeEl) {
     readoutEl.textContent = activeEl.getAttribute("aria-label") || "";
   }
+  scrollChartTo(svgEl, activeEl);
 }
 
 function renderEmptySvg(svgEl, lines, optionsOrPrefix = {}) {
@@ -278,6 +299,7 @@ function renderEmptySvg(svgEl, lines, optionsOrPrefix = {}) {
   const { readoutEl = null, title = "", summaryEl = null } = opts;
   const emptyMsg = lines.join(" ").replace(/\s+/g, " ").trim();
   svgEl.classList.add("is-empty");
+  if (svgEl.style) svgEl.style.minWidth = "";
   svgEl.setAttribute("viewBox", "0 0 360 110");
   svgEl.setAttribute("aria-label", title ? `${title} : ${emptyMsg}` : emptyMsg);
   const startY = lines.length === 1 ? 58 : 48;
@@ -399,7 +421,8 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, announcer
   }
 
   svgEl.classList.remove("is-empty");
-  svgEl.setAttribute("viewBox", "0 0 640 230");
+  const width = getChartWidth(svgEl, series.length);
+  svgEl.setAttribute("viewBox", `0 0 ${width} 230`);
 
   const kgKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "kg");
   const pctKeys = activeKeys.filter(k => CHART_METRICS[k].axis === "pct");
@@ -418,7 +441,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, announcer
   const dualAxis = hasKg && hasPct;
 
   const leftX = 52;
-  const rightX = dualAxis ? 588 : 596;
+  const rightX = width - (dualAxis ? 52 : 44);
   const topY = 36;
   const bottomY = 184;
   const plotH = bottomY - topY;
@@ -466,7 +489,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, announcer
 
   let grid = `<text x="8" y="22" font-size="10.5" fill="currentColor" opacity="0.65">${hasKg ? "kg" : "%"}</text>`;
   if (dualAxis) {
-    grid += `<text x="632" y="22" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.65">%</text>`;
+    grid += `<text x="${width - 8}" y="22" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.65">%</text>`;
   }
   for (let k = 0; k <= 3; k++) {
     const y = bottomY - (plotH * k) / 3;
@@ -476,7 +499,7 @@ export function renderWeightChart({ svgEl, legendEl, readoutEl = null, announcer
       grid += `<text x="8" y="${y + 4}" font-size="11" fill="currentColor" opacity="0.65">${valKg.toFixed(1)}</text>`;
       if (dualAxis) {
         const valPct = minPct + (spanPct * k) / 3;
-        grid += `<text x="632" y="${y + 4}" text-anchor="end" font-size="11" fill="currentColor" opacity="0.65">${valPct.toFixed(1)}</text>`;
+        grid += `<text x="${width - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="currentColor" opacity="0.65">${valPct.toFixed(1)}</text>`;
       }
     } else {
       const valPct = minPct + (spanPct * k) / 3;
@@ -627,8 +650,8 @@ export function renderCalorieReport({
   range
 }) {
   const calc = computeTargets(profile, metaPhase);
-  const activeTarget = calc ? (calc[dayType] || calc.avg) : null;
   const selYmd = isValidCalendarDate(selectedDate) ? selectedDate : getTodayYmd();
+  const activeTarget = getTargetForDate(calc, dayType, selYmd);
   const dayMeals = meals.filter(m => (m.date || getTodayYmd()) === selYmd);
   const planKcal = dayMeals.filter(m => m.source === "plan").reduce((s, m) => s + m.kcal, 0);
   const extraKcal = dayMeals.filter(m => m.source !== "plan").reduce((s, m) => s + m.kcal, 0);
@@ -637,18 +660,19 @@ export function renderCalorieReport({
   const totalL = dayMeals.reduce((s, m) => s + (m.l || 0), 0);
   const totalG = dayMeals.reduce((s, m) => s + (m.g || 0), 0);
 
-  const targetKcal = activeTarget ? activeTarget.kcal : 0;
-  const denom = targetKcal > 0 ? Math.max(targetKcal, totalKcal) : Math.max(1, totalKcal);
+  const dayTargetKcal = activeTarget ? activeTarget.kcal : 0;
+  const targetKcal = calc ? calc.avg.kcal : 0; // the period is compared to the weekly average
+  const denom = dayTargetKcal > 0 ? Math.max(dayTargetKcal, totalKcal) : Math.max(1, totalKcal);
   const planPct = totalKcal > 0 ? (planKcal / denom) * 100 : 0;
   const extraPct = totalKcal > 0 ? (extraKcal / denom) * 100 : 0;
 
   let gapHtml = "";
   if (activeTarget) {
-    const diff = Math.round(totalKcal - targetKcal);
+    const diff = Math.round(totalKcal - dayTargetKcal);
     const gapTxt = diff === 0
       ? "sur la cible"
       : (diff > 0 ? `+${formatInt(diff)} kcal au-dessus` : `-${formatInt(Math.abs(diff))} kcal restants`);
-    gapHtml = ` · Cible <strong>${formatInt(targetKcal)} kcal</strong> (${escapeHtml(gapTxt)})`;
+    gapHtml = ` · Cible <strong>${formatInt(dayTargetKcal)} kcal</strong> (${escapeHtml(gapTxt)})`;
   }
 
   const macroBar = (label, val, target, colorVar) => {
@@ -757,7 +781,7 @@ export function renderCalorieReport({
     legendItems.push(`<span class="legend-item"><span class="legend-swatch" style="background:var(--carb)"></span><span>Moy. mobile 7 j</span></span>`);
   }
   if (targetKcal > 0) {
-    legendItems.push(`<span class="legend-item"><span class="nums" style="color:var(--danger);font-weight:600;">-- Cible ${formatInt(targetKcal)} kcal</span></span>`);
+    legendItems.push(`<span class="legend-item"><span class="nums" style="color:var(--danger);font-weight:600;">-- Cible moy. ${formatInt(targetKcal)} kcal</span></span>`);
   }
   legendEl.innerHTML = legendItems.join("");
 
@@ -782,7 +806,6 @@ export function renderCalorieReport({
     return;
   }
   svgEl.classList.remove("is-empty");
-  svgEl.setAttribute("viewBox", "0 0 640 230");
 
   // Precompute 7-day rolling averages over logged dates in O(N) using a sliding window
   const rollingByDate = new Map();
@@ -853,8 +876,10 @@ export function renderCalorieReport({
   const rawMax = Math.max(maxDay, targetKcal, 500);
   const yMax = Math.ceil((rawMax * 1.15) / 250) * 250;
 
-  const leftX = 56;
-  const rightX = 618;
+  const width = getChartWidth(svgEl, displayDays.length);
+  svgEl.setAttribute("viewBox", `0 0 ${width} 230`);
+  const leftX = 48;
+  const rightX = width - 12;
   const topY = 34;
   const bottomY = 186;
   const plotW = rightX - leftX;
@@ -922,7 +947,7 @@ export function renderCalorieReport({
     const showKcalLbl = d.hasLogs && (displayDays.length <= 7 || isSel);
     const topLabelY = Math.max(26, yExtra - 5);
     const totalLbl = showKcalLbl
-      ? `<text x="${cx}" y="${topLabelY}" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.85">${formatInt(total)}</text>`
+      ? `<text x="${cx}" y="${topLabelY}" text-anchor="middle" font-size="11" fill="currentColor" stroke="var(--surface-2)" stroke-width="3" paint-order="stroke">${formatInt(total)}</text>`
       : "";
 
     let showDateLbl = false;
@@ -940,7 +965,7 @@ export function renderCalorieReport({
     }
 
     const dateLbl = showDateLbl
-      ? `<text x="${cx}" y="208" text-anchor="middle" font-size="9.5" font-weight="${isSel ? "700" : "400"}" fill="currentColor" opacity="${isSel ? "1" : "0.68"}">${escapeHtml(dm)}</text>`
+      ? `<text x="${cx}" y="208" text-anchor="middle" font-size="11" font-weight="${isSel ? "700" : "400"}" fill="currentColor" opacity="${isSel ? "1" : "0.68"}">${escapeHtml(dm)}</text>`
       : "";
     staticLabels += `${totalLbl}${dateLbl}`;
 
@@ -957,10 +982,10 @@ export function renderCalorieReport({
   if (targetKcal > 0) {
     const yt = yFor(targetKcal);
     targetLine = `<line x1="${leftX}" y1="${yt}" x2="${rightX}" y2="${yt}" stroke="var(--danger)" stroke-dasharray="5,5" stroke-width="1.6" />
-                  <text x="${rightX}" y="18" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--danger)">Cible ${formatInt(targetKcal)} kcal</text>`;
+                  <text x="${rightX}" y="18" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--danger)">Cible moy. ${formatInt(targetKcal)} kcal</text>`;
   }
 
-  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}</g><g class="chart-points">${bars}</g><g aria-hidden="true" pointer-events="none">${staticLabels}${targetLine}${trendSvg}</g>`;
+  svgEl.innerHTML = `<g aria-hidden="true" pointer-events="none">${grid}</g><g class="chart-points">${bars}</g><g aria-hidden="true" pointer-events="none">${targetLine}${trendSvg}${staticLabels}</g>`;
 
   if (tableBodyEl) {
     tableBodyEl.innerHTML = days.map(d => {

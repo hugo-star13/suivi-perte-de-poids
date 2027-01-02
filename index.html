@@ -273,6 +273,7 @@
             </div>
           </div>
 
+          <p class="muted hidden" id="calcFloorNote" style="margin:0 0 14px;"></p>
           <div class="grid-2">
             <div>
               <h3>Répartition de base (Jour moyen)</h3>
@@ -461,7 +462,7 @@
               <div class="grid-form">
                 <div class="field">
                   <label for="mealName">Aliment / écart</label>
-                  <input id="mealName" placeholder="Ex. Part de gâteau" />
+                  <input id="mealName" maxlength="200" placeholder="Ex. Part de gâteau" />
                 </div>
                 <div class="field">
                   <label for="mealKcal">Calories (kcal)</label>
@@ -655,6 +656,15 @@
               <p class="muted" id="gistSyncStatus" aria-live="polite" style="margin:10px 0 0;">Synchronisation inactive.</p>
             </div>
           </details>
+        </div>
+
+        <div class="card hidden" id="recoveryCard">
+          <h3>Données mises de côté</h3>
+          <p class="muted" id="recoveryTxt"></p>
+          <div class="pill-row" style="margin:0;">
+            <button class="action" id="restoreBeforeResetBtn" type="button">↺ Restaurer la copie</button>
+            <button class="secondary" id="exportRejectedBtn" type="button">⬇ Exporter les entrées illisibles</button>
+          </div>
         </div>
 
         <div class="card">

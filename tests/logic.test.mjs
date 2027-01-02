@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 import {
   DEFAULT_PROFILE,
@@ -19,7 +20,9 @@ import {
   computeWeightTrendSeries,
   computeWeightTrendSummary,
   evaluatePhaseTimeline,
-  computeTargets
+  computeTargets,
+  clampMealName,
+  getTargetForDate
 } from "../js/calculator.js";
 import {
   mainBatches,
@@ -68,6 +71,10 @@ import {
   shouldRemindBackup,
   safeStorageGetJson,
   loadInitialMeals,
+  loadInitialDayType,
+  getRejectedEntries,
+  archiveIdbMirror,
+  readSafetyCopy,
   persistAllState,
   getQuarantinedEntries,
   hasQuarantinedKeys,
@@ -81,7 +88,7 @@ import {
   renderCalorieReport,
   renderWeightChart
 } from "../js/charts.js";
-import { addDaysYmd } from "../js/utils.js";
+import { addDaysYmd, getTodayYmd } from "../js/utils.js";
 import {
   encryptBackupPayload,
   decryptBackupPayload,
@@ -1378,7 +1385,7 @@ function makeSampleState(overrides = {}) {
   };
 }
 
-test("persistStateKeys writes only requested keys and persistStateKeys(state) falls back to all 12 keys", async () => {
+test("persistStateKeys writes only requested keys and persistStateKeys(state) falls back to all 13 keys", async () => {
   const origLS = globalThis.localStorage;
   const origIDB = globalThis.indexedDB;
   const mocks = createStorageAndIdbMocks();
@@ -1397,13 +1404,14 @@ test("persistStateKeys writes only requested keys and persistStateKeys(state) fa
     mocks.setCalls.length = 0;
     mocks.removeCalls.length = 0;
 
-    // Omitting keys falls back to writing/removing all 12 persisted keys
+    // Omitting keys falls back to writing/removing all 13 persisted keys
     persistStateKeys(state);
     const touched = new Set([
       ...mocks.setCalls.map(c => c.key),
       ...mocks.removeCalls
     ]);
-    assert.equal(touched.size, 12);
+    assert.equal(touched.size, 13);
+    assert.ok(touched.has(STORAGE_KEYS.dayTypeDate));
     assert.ok(touched.has(STORAGE_KEYS.batchSelection));
     assert.ok(touched.has(STORAGE_KEYS.profile));
     assert.ok(touched.has(STORAGE_KEYS.checkedSteps));
@@ -1542,4 +1550,130 @@ test("demo mode never writes to IDB, secrets are excluded, and IDB handle resets
     globalThis.localStorage = origLS;
     globalThis.indexedDB = origIDB;
   }
+});
+
+test("computeTargets never returns a target below the total of its own macros", () => {
+  const prof = {
+    ...DEFAULT_PROFILE, configured: true, sex: "female", age: 45, heightCm: 160, weightKg: 75, targetWeightKg: 65,
+    activity: 1.2, tdeeOverride: null, useKatch: false, protPerKg: 2, fatPerKg: 0.8
+  };
+  const calc = computeTargets(prof, "s1_s3");
+  assert.equal(calc.raisedToMacros, true);
+  for (const day of [calc.avg, calc.train, calc.off]) {
+    assert.ok(day.kcal >= day.p * 4 + day.l * 9 + day.g * 4, `${day.kcal} kcal is below its macros`);
+  }
+  const roomy = computeTargets({ ...prof, sex: "male", heightCm: 180, activity: 1.6 }, "s1_s3");
+  assert.equal(roomy.raisedToMacros, false);
+});
+
+test("weigh-ins too far apart never confirm a plateau", () => {
+  const measures = [{ id: "a", date: "2026-06-01", weight: 80 }, { id: "b", date: "2026-12-03", weight: 80 }];
+  const summary = computeWeightTrendSummary(measures);
+  assert.equal(summary.trendDeltaKg, null);
+  const timeline = evaluatePhaseTimeline({
+    profile: { ...DEFAULT_PROFILE, configured: true, weightKg: 80, targetWeightKg: 70, startDate: "2026-06-01" },
+    metaPhase: "s1_s3", phaseStartedAt: "2026-06-01", measures, todayYmd: "2026-12-04"
+  });
+  assert.equal(timeline.trendKg, null);
+  assert.doesNotMatch(timeline.suggestion.reason, /plateau confirmé/);
+});
+
+test("getTargetForDate applies the selected day type to today only", () => {
+  const calc = { avg: { kcal: 2000 }, train: { kcal: 2200 }, off: { kcal: 1800 } };
+  assert.equal(getTargetForDate(calc, "train", "2026-12-30", "2026-12-30").kcal, 2200);
+  assert.equal(getTargetForDate(calc, "train", "2026-12-29", "2026-12-30").kcal, 2000);
+  assert.equal(getTargetForDate(null, "train", "2026-12-30", "2026-12-30"), null);
+});
+
+test("clampMealName keeps the suffix and the length limit", () => {
+  assert.equal(clampMealName("  Riz  ", " (100 g)"), "Riz (100 g)");
+  const long = clampMealName("x".repeat(400), " (100 g)");
+  assert.equal(long.length, MAX_MEAL_NAME_LEN);
+  assert.ok(long.endsWith("… (100 g)"));
+});
+
+test("day type expires at midnight, long names are kept and refused entries are set aside", () => {
+  const origLS = globalThis.localStorage;
+  resetQuarantineState();
+  const ls = createMockLocalStorage({
+    [STORAGE_KEYS.dayType]: "train",
+    [STORAGE_KEYS.dayTypeDate]: addDaysYmd(getTodayYmd(), -1),
+    [STORAGE_KEYS.meals]: JSON.stringify([
+      { id: "long", date: "2026-12-30", name: "y".repeat(260), kcal: 300, p: 10, l: 10, g: 10 },
+      { id: "bad", date: "2026-12-30", name: "Calories impossibles", kcal: 99999, p: 10, l: 10, g: 10 }
+    ])
+  });
+  globalThis.localStorage = ls;
+  try {
+    assert.equal(loadInitialDayType(), "avg");
+    ls.setItem(STORAGE_KEYS.dayTypeDate, getTodayYmd());
+    assert.equal(loadInitialDayType(), "train");
+
+    const loaded = loadInitialMeals();
+    assert.deepEqual(loaded.map(m => m.id), ["long"]);
+    assert.equal(loaded[0].name.length, MAX_MEAL_NAME_LEN);
+    loadInitialMeals(); // loading twice does not duplicate the copy
+    const rejected = getRejectedEntries();
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].list, "meals");
+    assert.equal(rejected[0].entry.id, "bad");
+  } finally {
+    resetQuarantineState();
+    globalThis.localStorage = origLS;
+  }
+});
+
+test("archiveIdbMirror keeps the healthy copy after the mirror is overwritten by an empty state", async () => {
+  const origLS = globalThis.localStorage;
+  const origIDB = globalThis.indexedDB;
+  await clearIdbMirror();
+  const mocks = createStorageAndIdbMocks();
+  globalThis.localStorage = mocks.localStorageMock;
+  globalThis.indexedDB = mocks.indexedDBMock;
+  try {
+    const state = makeSampleState();
+    await syncStateToIdb(state);
+    assert.equal(await archiveIdbMirror(), true);
+    await syncStateToIdb({ ...state, meals: [], measures: [] });
+    const copy = await readSafetyCopy("beforeReset");
+    assert.equal(copy.data.meals.length, state.meals.length);
+    assert.equal(copy.data.measures.length, state.measures.length);
+  } finally {
+    if (mocks.idbStats.lastDb?.onclose) mocks.idbStats.lastDb.onclose();
+    cancelPendingIdbSync();
+    globalThis.localStorage = origLS;
+    globalThis.indexedDB = origIDB;
+  }
+});
+
+test("a Gist written by an earlier version still decrypts and restores", async () => {
+  const envelope = fs.readFileSync(new URL("./fixtures/gist-envelope-v1.json", import.meta.url), "utf8");
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    files: { "suivi_poids_encrypted.json": { truncated: false, content: envelope } }
+  }), { status: 200 });
+  try {
+    const pulled = await pullEncryptedGist({
+      token: "test_token_placeholder", gistId: "abcdef0123456789abcdef0123456789", passphrase: "mot-de-passe-test"
+    });
+    const valid = validateBackupObject(pulled, DEFAULT_PROFILE, "avg");
+    assert.equal(valid.profile.weightKg, 82);
+    assert.equal(valid.metaPhase, "plateau1");
+    assert.equal(valid.rotationIdx, 2);
+    assert.equal(valid.meals[0].name, "Repas test");
+    assert.equal(valid.measures[0].weight, 82);
+    assert.deepEqual(valid.checkedSteps, { s1: true });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("the backup sent to the Gist keeps its format and carries no local-only key", () => {
+  const backup = buildBackupObject(makeSampleState());
+  assert.equal(backup.app, "plan-alimentaire-seche");
+  assert.equal(backup.version, 2);
+  assert.deepEqual(Object.keys(backup.data).sort(), [
+    "batchSelection", "checkedSteps", "dayType", "meals", "measures", "metaPhase",
+    "phaseStartedAt", "profile", "rotationIdx", "savedFoods"
+  ]);
 });

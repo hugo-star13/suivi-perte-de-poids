@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -297,7 +298,16 @@ for f in js_files:
     assert f"./js/{f.name}" in precache, f"JS module missing from sw.js precache: {f.name}"
 for required in ("./index.html", "./styles.css", "./manifest.webmanifest", "./assets/icon.svg", "./assets/icon-180.png", "./assets/icon-192.png", "./assets/icon-512.png", "./assets/icon-maskable-512.png"):
     assert required in precache, f"Required asset missing from sw.js precache: {required}"
-print(f"SERVICE WORKER PRECACHE: OK ({len(precache)} assets)")
+
+# The app is served cache first: changed files only reach users if CACHE_NAME changes too.
+digest = hashlib.sha256()
+for asset in precache:
+    if asset != "./":
+        digest.update(asset.encode() + (ROOT / asset[2:]).read_bytes().replace(b"\r\n", b"\n"))
+expected_hash = digest.hexdigest()[:8]
+cache_name = re.search(r'const CACHE_NAME = "([^"]+)"', sw).group(1)
+assert cache_name.endswith(f"-{expected_hash}"), f"Cached files changed: end CACHE_NAME in sw.js with -{expected_hash} (currently {cache_name})"
+print(f"SERVICE WORKER PRECACHE: OK ({len(precache)} assets, {cache_name})")
 
 # 5. Validate 16 recipes in js/recipes.js
 rec_js = js_texts["recipes.js"]

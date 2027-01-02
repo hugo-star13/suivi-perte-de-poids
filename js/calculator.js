@@ -209,6 +209,14 @@ export function validateProfile(raw, requireConfiguredFlag = false) {
 export const MAX_MEAL_NAME_LEN = 200;
 export const MAX_ENTRY_ID_LEN = 120;
 
+// Long product names are shortened (suffix kept) so the entry never fails validation later on.
+export function clampMealName(name, suffix = "") {
+  const base = String(name || "").trim();
+  return base.length + suffix.length > MAX_MEAL_NAME_LEN
+    ? `${base.slice(0, MAX_MEAL_NAME_LEN - suffix.length - 1)}…${suffix}`
+    : base + suffix;
+}
+
 export function validateMeasureEntry(m, idx = 0) {
   if (!m || typeof m.date !== "string" || !isValidCalendarDate(m.date)) {
     throw new Error(`Date calendaire invalide sur la mesure #${idx + 1}.`);
@@ -426,7 +434,7 @@ export function computeWeightTrendSummary(measures, options = {}) {
   const latest = series[series.length - 1];
   const windowStart = addDaysYmd(latest.date, -14);
   const inWindow = series.filter(p => p.date >= windowStart && p.date <= latest.date);
-  const ref = inWindow.length >= 2 ? inWindow[0] : (series.length >= 2 ? series[0] : null);
+  const ref = inWindow.length >= 2 ? inWindow[0] : null;
 
   let trendDeltaKg = null;
   let trendSpanDays = 0;
@@ -474,12 +482,9 @@ export function evaluatePhaseTimeline({ profile, metaPhase = "s1_s3", phaseStart
   const trendSeries = computeWeightTrendSeries(chrono);
   const windowStart = addDaysYmd(todayYmd, -14);
   const inWindow = trendSeries.filter(p => p.date >= windowStart && p.date <= todayYmd);
-  const latestTrend = inWindow.length >= 2
-    ? inWindow[inWindow.length - 1]
-    : (trendSeries.length ? trendSeries[trendSeries.length - 1] : null);
-  const refTrend = inWindow.length >= 2
-    ? inWindow[0]
-    : (trendSeries.length >= 2 ? trendSeries[0] : null);
+  // Older weigh-ins say nothing about a current plateau: no trend without two recent ones.
+  const latestTrend = inWindow.length >= 2 ? inWindow[inWindow.length - 1] : null;
+  const refTrend = inWindow.length >= 2 ? inWindow[0] : null;
 
   let trendKg = null;
   let trendSpanDays = 0;
@@ -635,20 +640,29 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   const tdee = hasManualTdee ? Math.round(prof.tdeeOverride) : tdeeAuto;
   const offDays = 7 - prof.trainDays;
 
-  const baseKcalTrain = Math.max(1200, round5(tdee - prof.deficitTrain));
-  const baseKcalOff = Math.max(1200, round5(tdee - prof.deficitOff));
-  const baseKcalAvg = Math.max(1200, round5((prof.trainDays * baseKcalTrain + offDays * baseKcalOff) / 7));
+  const p = Math.max(40, round5(prof.weightKg * prof.protPerKg));
+  const fatFor = (fatMult) => Math.max(30, round5(prof.weightKg * prof.fatPerKg * fatMult));
+  const l = fatFor(phase.fatMult);
+  // A target below its own macros cannot be followed: it never goes under P + L + the 50 g carb minimum.
+  const minKcalFor = (fat) => Math.max(1200, p * 4 + fat * 9 + 50 * 4);
+  const baseMin = minKcalFor(fatFor(1));
+  const minKcal = minKcalFor(l);
 
-  const kcalTrain = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5(tdee - prof.deficitTrain + phase.kcalDelta));
-  const kcalOff = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5(tdee - prof.deficitOff + phase.kcalDelta));
-  const kcalAvg = phase.useMaintenance ? Math.max(1200, round5(tdee)) : Math.max(1200, round5((prof.trainDays * kcalTrain + offDays * kcalOff) / 7));
+  const baseKcalTrain = Math.max(baseMin, round5(tdee - prof.deficitTrain));
+  const baseKcalOff = Math.max(baseMin, round5(tdee - prof.deficitOff));
+  const baseKcalAvg = Math.max(baseMin, round5((prof.trainDays * baseKcalTrain + offDays * baseKcalOff) / 7));
+
+  const wantedTrain = round5(phase.useMaintenance ? tdee : tdee - prof.deficitTrain + phase.kcalDelta);
+  const wantedOff = round5(phase.useMaintenance ? tdee : tdee - prof.deficitOff + phase.kcalDelta);
+  const kcalTrain = Math.max(minKcal, wantedTrain);
+  const kcalOff = Math.max(minKcal, wantedOff);
+  const kcalAvg = phase.useMaintenance ? Math.max(minKcal, round5(tdee)) : Math.max(minKcal, round5((prof.trainDays * kcalTrain + offDays * kcalOff) / 7));
+  const raisedToMacros = minKcal > 1200 && Math.min(wantedTrain, wantedOff) < minKcal;
 
   const avgDeficit = Math.round(tdee - kcalAvg);
   const trainDeficitEff = Math.round(tdee - kcalTrain);
   const offDeficitEff = Math.round(tdee - kcalOff);
 
-  const p = Math.max(40, round5(prof.weightKg * prof.protPerKg));
-  const l = Math.max(30, round5(prof.weightKg * prof.fatPerKg * phase.fatMult));
   const gAvg = Math.max(50, round5((kcalAvg - (p * 4) - (l * 9)) / 4));
   const gTrain = Math.max(50, round5((kcalTrain - (p * 4) - (l * 9)) / 4));
   const gOff = Math.max(50, round5((kcalOff - (p * 4) - (l * 9)) / 4));
@@ -676,9 +690,15 @@ export function computeTargets(prof, phaseId = "s1_s3") {
   return {
     bmr, bmrMethod, leanKg, tdee, tdeeAuto, hasManualTdee,
     deficit: avgDeficit, deficitTrain: trainDeficitEff, deficitOff: offDeficitEff,
-    kcalAvg, kcalTrain, kcalOff, baseKcalAvg, calcKcal, phase,
+    kcalAvg, kcalTrain, kcalOff, baseKcalAvg, calcKcal, phase, minKcal, raisedToMacros,
     p, l, g: gAvg, pPct, lPct, gPct,
     trainDays: prof.trainDays, offDays,
     avg, train, off
   };
+}
+
+// Only today follows the selected day type; other dates are compared to the weekly average.
+export function getTargetForDate(calc, dayType, ymd, todayYmd = getTodayYmd()) {
+  if (!calc) return null;
+  return ymd === todayYmd ? (calc[dayType] || calc.avg) : calc.avg;
 }

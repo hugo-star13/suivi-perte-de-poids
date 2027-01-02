@@ -494,6 +494,141 @@ async function runCspVerification(browser, baseUrl) {
   }
 }
 
+// Encrypted Gist backup through the real UI, against a fake GitHub API: send, wipe, get back.
+// Also covers the day-to-day data rules (past targets, rotation ticks, copy undo, quarantine reset).
+async function runGistAndDataSafetyFlow(browser, baseUrl, viewport, label) {
+  const ctx = await browser.newContext({ viewport, serviceWorkers: "block" });
+  const token = "test_token_placeholder";
+  const passphrase = "PassphraseLongue123!";
+  const gistId = "abcdef0123456789abcdef0123456789";
+  const requests = [];
+  let gistFiles = null;
+  await ctx.route("https://api.github.com/**", async (route) => {
+    const req = route.request();
+    const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    requests.push({ method: req.method(), url: req.url(), body: req.postData() || "" });
+    if (req.method() !== "GET") gistFiles = JSON.parse(req.postData()).files;
+    return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ id: gistId, files: gistFiles, updated_at: "2026-12-31T00:00:00Z" }) });
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+  const openTab = (id) => page.click(`[data-tab="${id}"] >> visible=true`);
+  const readData = () => page.evaluate(() => Object.fromEntries(
+    ["seche_profile", "seche_meals", "seche_measures", "seche_batch_chk", "seche_rot", "seche_meta_phase", "seche_batch_sel"].map(k => [k, localStorage.getItem(k)])
+  ));
+
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.keyboard.press("Escape");
+  const days = await page.evaluate(async () => {
+    const { getTodayYmd, addDaysYmd } = await import("./js/utils.js");
+    const { buildBackupObject } = await import("./js/storage.js");
+    const today = getTodayYmd();
+    const yesterday = addDaysYmd(today, -1);
+    const backup = buildBackupObject({
+      profile: { configured: true, sex: "male", age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 76, bodyFatPct: 20, leanMassKg: 65.6, useKatch: true, activity: 1.55, tdeeOverride: null, trainDays: 3, deficitTrain: 375, deficitOff: 625, protPerKg: 2.0, fatPerKg: 0.8 },
+      dayType: "avg", metaPhase: "plateau1", rotationIdx: 1,
+      meals: [
+        { id: "y1", date: yesterday, name: "Repas d'hier", kcal: 500, p: 40, l: 15, g: 50, source: "plan" },
+        { id: "y2", date: yesterday, name: "Dîner d'hier", kcal: 600, p: 45, l: 20, g: 60, source: "plan" }
+      ],
+      measures: [{ id: "m1", date: yesterday, weight: 82, fat: 20, muscle: 42, lean: 65.6, water: 58 }],
+      checkedSteps: { s1: true, s2: true }, savedFoods: [], batchSelection: ["a_lunch", "b_lunch"]
+    });
+    document.getElementById("pasteBackupBox").value = JSON.stringify(backup);
+    return { today, yesterday };
+  });
+  await openTab("backup");
+  await page.click("#restorePasteBtn");
+  await page.waitForFunction(() => /Restauré/.test(document.getElementById("backupStatus").textContent));
+
+  // Gist round trip
+  const before = await readData();
+  await page.evaluate(() => document.querySelectorAll("#tab-backup details").forEach(d => { d.open = true; }));
+  await page.fill("#gistToken", token);
+  await page.fill("#gistPassphrase", passphrase);
+  await page.click("#gistPushBtn");
+  await page.waitForFunction(() => /envoyée/.test(document.getElementById("gistSyncStatus").textContent));
+  assert.equal(requests[0].method, "POST");
+  for (const secret of [token, passphrase, "Repas d'hier", "weightKg"]) {
+    assert.ok(!requests[0].body.includes(secret), `[${label}] "${secret}" was sent in clear to the Gist`);
+  }
+  await page.click("#wipeDataBtn");
+  await page.waitForFunction(() => !localStorage.getItem("seche_meals") || localStorage.getItem("seche_meals") === "[]");
+  await openTab("backup");
+  await page.evaluate(() => document.querySelectorAll("#tab-backup details").forEach(d => { d.open = true; }));
+  await page.fill("#gistToken", token);
+  await page.fill("#gistId", gistId);
+  await page.fill("#gistPassphrase", "mauvais-mot-de-passe");
+  await page.click("#gistPullBtn");
+  await page.waitForFunction(() => /échec|incorrect|impossible|invalide/i.test(document.getElementById("gistSyncStatus").textContent));
+  assert.ok(!((await readData()).seche_meals || "").includes("Repas"), `[${label}] wrong passphrase must not restore anything`);
+  await page.fill("#gistPassphrase", passphrase);
+  await page.click("#gistPullBtn");
+  await page.waitForFunction(() => (localStorage.getItem("seche_meals") || "").includes("Repas d'hier"));
+  assert.deepEqual(await readData(), before, `[${label}] Gist round trip must give back identical data`);
+
+  // Second send updates the same Gist (a token that is not remembered is asked again)
+  await page.fill("#gistToken", token);
+  await page.fill("#gistPassphrase", passphrase);
+  await page.click("#gistPushBtn");
+  await page.waitForFunction(() => /envoyée/.test(document.getElementById("gistSyncStatus").textContent));
+  assert.equal(requests.at(-1).method, "PATCH");
+  assert.ok(requests.at(-1).url.endsWith(gistId));
+
+  // A past day keeps the average target whatever today's type is
+  await openTab("log");
+  await page.fill("#logDate", days.yesterday);
+  await page.locator("#logDate").dispatchEvent("change");
+  const pastSummary = await page.textContent("#kcalSummary");
+  await openTab("dash");
+  await page.click("#pillTrain");
+  await openTab("log");
+  assert.equal(await page.textContent("#kcalSummary"), pastSummary, `[${label}] today's type changed a past day`);
+
+  // "Logger un repas" comes back to today; copying yesterday can be undone
+  await openTab("dash");
+  await page.click("#goToLogBtn");
+  assert.equal(await page.inputValue("#logDate"), days.today);
+  await page.click("#copyYesterdayBtn");
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), 2);
+  await page.click("#toast .toast-action");
+  assert.equal(await page.locator("#mealList [data-del-meal]").count(), 0, `[${label}] copy undo failed`);
+
+  // Latest day visible in the chart without scrolling
+  await page.click('[data-cal-range="30d"]');
+  await page.waitForTimeout(150);
+  const lastBarVisible = await page.evaluate(() => {
+    const pt = [...document.querySelectorAll("#calorieChart .chart-point")].at(-1).getBoundingClientRect();
+    return pt.left + pt.width / 2 > 0 && pt.left + pt.width / 2 < window.innerWidth;
+  });
+  assert.equal(lastBarVisible, true, `[${label}] today is off screen in the calorie chart`);
+
+  // A new rotation starts unticked
+  await openTab("menu");
+  await page.click("#genMenuBtn");
+  assert.equal(await page.evaluate(() => localStorage.getItem("seche_batch_chk")), "{}");
+
+  // Quarantine reset keeps the healthy copy and can restore it
+  await page.waitForTimeout(700); // mirror debounce
+  await page.evaluate(() => localStorage.setItem("seche_meals", '[{"id":"x"'));
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#quarantineRecoveryBanner:not(.hidden)");
+  await page.click("#quarantineClearBtn");
+  await page.waitForSelector("#quarantineRecoveryBanner", { state: "hidden" });
+  await openTab("backup");
+  await page.waitForSelector("#recoveryCard:not(.hidden)");
+  await page.click("#restoreBeforeResetBtn");
+  await page.waitForFunction(() => (localStorage.getItem("seche_meals") || "").includes("Repas d'hier"));
+
+  assert.deepEqual(errors, [], `[${label}] unexpected errors: ${errors.join(" | ")}`);
+  await ctx.close();
+  console.log(`E2E Gist backup & data safety (${label}): OK`);
+}
+
 const { server, url } = await startStaticServer();
 let browser;
 try {
@@ -501,9 +636,21 @@ try {
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
     : {};
   browser = await chromium.launch(launchOpts);
-  await runCspVerification(browser, url);
-  await runViewportChecks(browser, url, { width: 1280, height: 800 }, "Desktop 1280x800");
-  await runViewportChecks(browser, url, { width: 360, height: 800 }, "Mobile 360x800");
+  // Optional argument: run a single flow (csp, desktop, mobile, gist-desktop, gist-mobile)
+  const only = process.argv[2];
+  const desktop = { width: 1280, height: 800 };
+  const mobile = { width: 360, height: 800 };
+  const flows = {
+    csp: () => runCspVerification(browser, url),
+    desktop: () => runViewportChecks(browser, url, desktop, "Desktop 1280x800"),
+    mobile: () => runViewportChecks(browser, url, mobile, "Mobile 360x800"),
+    "gist-desktop": () => runGistAndDataSafetyFlow(browser, url, desktop, "Desktop"),
+    "gist-mobile": () => runGistAndDataSafetyFlow(browser, url, mobile, "Mobile")
+  };
+  assert.ok(!only || flows[only], `Unknown flow: ${only}`);
+  for (const [name, run] of Object.entries(flows)) {
+    if (!only || only === name) await run();
+  }
 } finally {
   if (browser) await browser.close();
   server.close();
