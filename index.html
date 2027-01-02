@@ -81,8 +81,8 @@
           </div>
         </div>
 
-        <div class="banner demo hidden" id="demoModeBanner">
-          <p><span class="banner-title">Mode démonstration :</span> données fictives chargées pour prévisualiser l'application. Elles ne sont pas sauvegardées dans le miroir local.</p>
+        <div class="banner demo compact hidden" id="demoModeBanner">
+          <p><span class="banner-title">Mode démonstration :</span> données fictives, non sauvegardées.</p>
           <button class="secondary" id="clearDemoBtn" type="button">Effacer la démo</button>
         </div>
 
@@ -94,58 +94,73 @@
           </div>
         </div>
 
-        <div class="banner warn hidden" id="phaseSuggestionBanner">
+        <div class="banner warn compact hidden" id="phaseSuggestionBanner">
           <p id="phaseSuggestionTxt"></p>
           <div class="pill-row" style="margin:0;">
-            <button class="action" id="applyPhaseSuggestionBtn" type="button">Changer de phase</button>
-            <button class="secondary" id="dismissPhaseSuggestionBtn" type="button">Plus tard (7 j)</button>
+            <button class="action" id="applyPhaseSuggestionBtn" type="button">Voir</button>
+            <button class="secondary" id="dismissPhaseSuggestionBtn" type="button" aria-label="Masquer ce conseil pendant 7 jours" title="Plus tard (7 j)">✕</button>
           </div>
         </div>
 
-        <div class="pill-row" id="dayTypeSelector" role="group" aria-label="Type de journée">
+        <div class="pill-row segmented" id="dayTypeSelector" role="group" aria-label="Type de journée">
           <button class="pill active" data-type="avg" id="pillAvg" type="button">Jour moyen</button>
-          <button class="pill" data-type="train" id="pillTrain" type="button">Training (3×/sem)</button>
-          <button class="pill" data-type="off" id="pillOff" type="button">Off (4×/sem)</button>
+          <button class="pill" data-type="train" id="pillTrain" type="button">Training</button>
+          <button class="pill" data-type="off" id="pillOff" type="button">Off</button>
         </div>
 
-        <div class="grid">
+        <div class="grid-2 today-grid">
           <div class="card">
-            <div class="muted">Calories cibles</div>
-            <div class="kpi nums" id="kpiKcal">—</div>
-            <div class="muted" id="kpiSub">—</div>
-          </div>
-          <div class="card">
-            <div class="muted">Protéines</div>
-            <div class="kpi nums" id="kpiP" style="color:var(--protein)">—</div>
-            <div class="muted" id="kpiPSub">—</div>
-          </div>
-          <div class="card">
-            <div class="muted">Lipides</div>
-            <div class="kpi nums" id="kpiL" style="color:var(--fat)">—</div>
-            <div class="muted" id="kpiLSub">—</div>
-          </div>
-          <div class="card">
-            <div class="muted">Glucides</div>
-            <div class="kpi nums" id="kpiG" style="color:var(--carb)">—</div>
-            <div class="muted" id="kpiGSub">—</div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <h2>Règles clés d'exécution</h2>
-            <p class="muted">• <strong>Tout se pèse cru avant cuisson :</strong> viandes, riz, pâtes, quinoa, semoule et légumes sont indiqués <strong>poids cru</strong> dans les courses, les recettes et le calcul des calories (exception : conserves égouttées comme le thon ou les haricots rouges).</p>
-            <p class="muted">• <strong>Calories cachées :</strong> huiles de cuisson toujours mesurées à la cuillère ou à la balance (10–15 ml/j).</p>
-            <p class="muted">• <strong>Satiété &amp; hydratation :</strong> 2,5–3 L d'eau/j et 30–40 g de fibres/j (légumes verts, avoine, légumineuses, chia).</p>
-            <p class="muted">• <strong>Flexibilité sociale :</strong> 1 repas joker/semaine lissé sur la moyenne hebdomadaire.</p>
-          </div>
-          <div class="card">
-            <h2>Avancement du jour</h2>
+            <div class="muted" id="kpiKcalLabel">Calories cibles</div>
+            <div class="kpi kpi-lg nums" id="kpiKcal">—</div>
             <div class="muted nums" id="dashTodayTxt">0 / — kcal enregistrées</div>
             <div class="bar"><span id="dashTodayBar" style="width:0%"></span></div>
-            <div style="margin-top:12px;">
-              <button class="action" id="goToLogBtn" type="button">Logger un repas</button>
+            <div class="today-macros">
+              <div>
+                <div class="muted">Protéines</div>
+                <div class="kpi-sm nums" id="kpiP" style="color:var(--protein)">—</div>
+                <div class="bar"><span id="dashBarP" style="width:0%;background:var(--protein)"></span></div>
+                <div class="muted nums" id="kpiPSub">—</div>
+              </div>
+              <div>
+                <div class="muted">Lipides</div>
+                <div class="kpi-sm nums" id="kpiL" style="color:var(--fat)">—</div>
+                <div class="bar"><span id="dashBarL" style="width:0%;background:var(--fat)"></span></div>
+                <div class="muted nums" id="kpiLSub">—</div>
+              </div>
+              <div>
+                <div class="muted">Glucides</div>
+                <div class="kpi-sm nums" id="kpiG" style="color:var(--carb)">—</div>
+                <div class="bar"><span id="dashBarG" style="width:0%;background:var(--carb)"></span></div>
+                <div class="muted nums" id="kpiGSub">—</div>
+              </div>
             </div>
+            <button class="action btn-block" id="goToLogBtn" type="button">Logger un repas</button>
+            <p class="muted" id="kpiSub" style="margin:10px 0 0;">—</p>
+          </div>
+          <div>
+            <form class="card hidden" id="quickWeighForm" novalidate>
+              <div class="quick-weigh-head">
+                <label for="quickWeighInput">Jour de pesée (kg)</label>
+                <span class="muted nums" id="quickWeighLast"></span>
+              </div>
+              <div class="inline-action">
+                <input id="quickWeighInput" type="number" inputmode="decimal" step="0.1" min="30" max="300" placeholder="Ex. 78.5" aria-describedby="quickWeighHint" />
+                <button class="action" id="quickWeighBtn" type="submit">OK</button>
+              </div>
+              <p class="muted" id="quickWeighHint" style="margin:8px 0 0;">2 fois par semaine au plus, toujours à la même heure.</p>
+            </form>
+            <details class="recipe-inline card-details">
+              <summary>
+                <span>Règles clés d'exécution</span>
+                <span class="recipe-chev" aria-hidden="true">▸</span>
+              </summary>
+              <div class="recipe-body">
+                <p class="muted">• <strong>Tout se pèse cru avant cuisson :</strong> viandes, riz, pâtes, quinoa, semoule et légumes sont indiqués <strong>poids cru</strong> dans les courses, les recettes et le calcul des calories (exception : conserves égouttées comme le thon ou les haricots rouges).</p>
+                <p class="muted">• <strong>Calories cachées :</strong> huiles de cuisson toujours mesurées à la cuillère ou à la balance (10–15 ml/j).</p>
+                <p class="muted">• <strong>Satiété &amp; hydratation :</strong> 2,5–3 L d'eau/j et 30–40 g de fibres/j (légumes verts, avoine, légumineuses, chia).</p>
+                <p class="muted">• <strong>Flexibilité sociale :</strong> 1 repas joker/semaine lissé sur la moyenne hebdomadaire.</p>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -328,20 +343,32 @@
             <button class="secondary" id="copyJsonBtn" type="button">Copier le JSON courses</button>
             <button class="secondary" id="goToBatchFromMenuBtn" type="button">Recettes &amp; checklist Batch</button>
           </div>
-          <div class="pill-row" id="menuPhasePills" role="group" aria-label="Phase pour adapter les courses"></div>
+          <div class="phase-line">
+            <span class="recipe-badge accent" id="menuPhaseBadge"></span>
+            <button class="link-btn" data-goto-plan type="button">Changer dans Plan</button>
+          </div>
+          <!-- Unused by the current code: keeps the page working with the previous js/app.js, served once after an update. -->
+          <div class="hidden" id="menuPhasePills"></div>
           <p class="phase-note" id="menuPhaseHint"></p>
           <div class="grid-2" id="menuOutput"></div>
         </div>
         <div class="card">
-          <h3>Export JSON liste de courses (pour Google Keep Notes)</h3>
-          <details class="recipe-inline" id="readableCoursesDetails" style="margin-bottom:12px;border:1px solid var(--border-control);border-radius:10px;">
+          <details class="recipe-inline card-details flat" id="readableCoursesDetails" open>
             <summary>
-              <span>Liste de courses lisible hors ligne (par rayon / bloc)</span>
+              <span>Liste de courses (par bloc)</span>
               <span class="recipe-chev" aria-hidden="true">▸</span>
             </summary>
             <div class="recipe-body" id="readableCoursesWrap" style="padding-top:10px;"></div>
           </details>
-          <textarea id="jsonBox" rows="8" readonly aria-label="Export JSON liste de courses pour Google Keep Notes"></textarea>
+          <details class="recipe-inline card-details flat">
+            <summary>
+              <span>Texte JSON pour Google Keep Notes</span>
+              <span class="recipe-chev" aria-hidden="true">▸</span>
+            </summary>
+            <div class="recipe-body" style="padding-top:10px;">
+              <textarea id="jsonBox" rows="8" readonly aria-label="Export JSON liste de courses pour Google Keep Notes"></textarea>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -351,11 +378,16 @@
             <h2 id="batchTitle" tabindex="-1" style="margin:0;">Préparation du dimanche (Recettes &amp; Checklist)</h2>
             <div class="pill-row hidden" id="batchViewActions" style="margin:0;">
               <button class="secondary" id="editBatchSelectionBtn" type="button">Modifier les plats</button>
-              <button class="secondary" id="toggleAllBatchDetailsBtn" type="button">Tout replier</button>
+              <button class="secondary" id="toggleAllBatchDetailsBtn" type="button">Tout déplier</button>
               <button class="secondary" id="resetBatchBtn" type="button">Réinitialiser les coches</button>
             </div>
           </div>
-          <div class="pill-row" id="batchPhasePills" role="group" aria-label="Phase pour adapter le batch cooking"></div>
+          <div class="phase-line">
+            <span class="recipe-badge accent" id="batchPhaseBadge"></span>
+            <button class="link-btn" data-goto-plan type="button">Changer dans Plan</button>
+          </div>
+          <!-- Unused by the current code: keeps the page working with the previous js/app.js, served once after an update. -->
+          <div class="hidden" id="batchPhasePills"></div>
           <p class="phase-note" id="batchPhaseHint"></p>
           <div id="batchPicker">
             <p class="muted" style="margin:0 0 10px;">Cochez les plats de la semaine que vous voulez cuisiner, puis validez : pesées, cuissons et boîtes ne tiendront compte que de ceux-là.</p>
@@ -601,6 +633,7 @@
               <tbody id="measureTable" role="rowgroup"></tbody>
             </table>
           </div>
+          <button class="secondary btn-block hidden" id="moreMeasuresBtn" type="button">Voir toutes les pesées</button>
         </div>
       </section>
 

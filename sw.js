@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "suivi-poids-";
-const CACHE_NAME = "suivi-poids-v8-5dc8fd94";
+const CACHE_NAME = "suivi-poids-v9-c89e4a5a";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

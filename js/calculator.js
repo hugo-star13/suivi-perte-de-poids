@@ -360,6 +360,12 @@ export function cloneMealsForDate(meals, sourceYmd, targetYmd) {
   return sourceMeals.map((m, idx) => cloneMealEntry(m, targetYmd, existingIds, idx));
 }
 
+// Two weigh-ins a week at most, at least 3 days apart (e.g. Monday and Thursday).
+export function isWeighInDue(measures, todayYmd = getTodayYmd()) {
+  const ages = measures.map(m => diffDaysYmd(m.date, todayYmd)).filter(days => days >= 0);
+  return ages.every(days => days >= 3) && ages.filter(days => days < 7).length < 2;
+}
+
 export function getMeasureLeanKg(m) {
   if (typeof m.lean === "number" && m.lean > 0) return m.lean;
   if (typeof m.fat === "number" && m.fat > 0) return Number((m.weight * (1 - m.fat / 100)).toFixed(1));
