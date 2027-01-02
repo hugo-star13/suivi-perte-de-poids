@@ -86,7 +86,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
       p: bf.macros.p,
       l: bf.macros.l,
       g: bf.macros.g,
-      source: "plan"
+      source: "plan", slot: "petit_dej"
     });
     meals.push({
       id: `demo_ml_${dayIdx}_l`,
@@ -96,7 +96,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
       p: lunch.macros.p,
       l: lunch.macros.l,
       g: lunch.macros.g,
-      source: "plan"
+      source: "plan", slot: "dejeuner"
     });
     meals.push({
       id: `demo_ml_${dayIdx}_sn`,
@@ -106,7 +106,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
       p: sn.macros.p,
       l: sn.macros.l,
       g: sn.macros.g,
-      source: "plan"
+      source: "plan", slot: "collation"
     });
     // Leave today's dinner unlogged so dashboard shows live daily progress
     if (offset < 0) {
@@ -118,7 +118,7 @@ export function createDemoSnapshot(todayYmd = getTodayYmd()) {
         p: dinner.macros.p,
         l: dinner.macros.l,
         g: dinner.macros.g,
-        source: "plan"
+        source: "plan", slot: "diner"
       });
     }
     const extra = extrasByOffset[String(offset)];

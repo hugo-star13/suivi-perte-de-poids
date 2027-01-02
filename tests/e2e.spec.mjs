@@ -74,7 +74,9 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   await page.click("#welcomeDemoBtn");
   await page.waitForSelector("#demoModeBanner:not(.hidden)");
   await page.waitForSelector("#phaseSuggestionBanner:not(.hidden)");
-  assert.match(await page.textContent("#applyPhaseSuggestionBtn"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion`);
+  await page.click("#applyPhaseSuggestionBtn");
+  assert.match(await page.textContent("#metaPhaseSuggestionBox"), /Plateau 1/, `[${label}] expected Plateau 1 suggestion in Plan`);
+  await page.click(`[data-tab="dash"] >> visible=true`);
   await page.click("#dismissPhaseSuggestionBtn");
   await page.waitForSelector("#phaseSuggestionBanner.hidden", { state: "attached" });
   const kpiText = await page.textContent("#kpiKcal");
@@ -166,15 +168,18 @@ async function runViewportChecks(browser, baseUrl, viewport, label) {
   // 5. Menu & Courses single copy button, readable list & phase scaling
   await page.click(`[data-tab="menu"] >> visible=true`);
   assert.equal(await page.locator("#copyJsonBtn").count(), 1);
-  await page.click("#readableCoursesDetails > summary");
+  assert.equal(await page.locator("#readableCoursesWrap").isVisible(), true, `[${label}] expected the shopping list open by default`);
   assert.ok((await page.locator("#readableCoursesWrap .ing-chip").count()) > 0, `[${label}] expected readable shopping chips`);
-  await page.click('#menuPhasePills [data-phase="plateau1"]');
+  await page.click("#tab-menu [data-goto-plan]");
+  await page.click('#metaPhasePills [data-phase="plateau1"]');
+  await page.click(`[data-tab="menu"] >> visible=true`);
+  assert.match(await page.textContent("#menuPhaseBadge"), /Plateau 1/);
   const jsonText = await page.inputValue("#jsonBox");
   assert.ok(jsonText.includes("Plateau 1"), `[${label}] expected Plateau 1 in shopping JSON`);
 
   // 6. Batch Dimanche per-step checkbox updates lot progress & keeps focus
   await page.click(`[data-tab="batch"] >> visible=true`);
-  const targetChk = page.locator('#batchChecklist .recipe-steps input[type="checkbox"] >> nth=0');
+  const targetChk = page.locator('#batchChecklist details[open] .recipe-steps input[type="checkbox"] >> nth=0');
   const stepId = await targetChk.getAttribute("data-step-id");
   const lotGroup = await targetChk.getAttribute("data-lot-group");
   const beforeProg = await page.textContent(`[data-lot-prog="${lotGroup}"]`);
@@ -588,6 +593,28 @@ async function runGistAndDataSafetyFlow(browser, baseUrl, viewport, label) {
   await page.click("#pillTrain");
   await openTab("log");
   assert.equal(await page.textContent("#kcalSummary"), pastSummary, `[${label}] today's type changed a past day`);
+
+  // Weigh-in card: hidden after a recent weigh-in, shown when one is due, hidden again once done
+  await openTab("dash");
+  assert.equal(await page.locator("#quickWeighForm").isVisible(), false, `[${label}] weigh-in card shown the day after a weigh-in`);
+  await page.evaluate(async () => {
+    const { getTodayYmd, addDaysYmd } = await import("./js/utils.js");
+    const list = JSON.parse(localStorage.getItem("seche_measures"));
+    list[0].date = addDaysYmd(getTodayYmd(), -4);
+    localStorage.setItem("seche_measures", JSON.stringify(list));
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  const countMeasures = () => page.evaluate(() => JSON.parse(localStorage.getItem("seche_measures")).length);
+  await page.fill("#quickWeighInput", "500");
+  await page.click("#quickWeighBtn");
+  assert.equal(await countMeasures(), 1, `[${label}] impossible weight accepted`);
+  await page.fill("#quickWeighInput", "81.6");
+  await page.click("#quickWeighBtn");
+  assert.equal(await countMeasures(), 2);
+  assert.equal(await page.locator("#quickWeighForm").isVisible(), false, `[${label}] weigh-in card still shown once done`);
+  await page.click("#toast .toast-action");
+  assert.equal(await countMeasures(), 1, `[${label}] weigh-in undo failed`);
+  await page.waitForSelector("#quickWeighForm:not(.hidden)");
 
   // "Logger un repas" comes back to today; copying yesterday can be undone
   await openTab("dash");

@@ -33,7 +33,8 @@ import {
   computeWeightTrendSummary,
   evaluatePhaseTimeline,
   computeTargets,
-  getTargetForDate
+  getTargetForDate,
+  isWeighInDue
 } from "./calculator.js";
 import {
   mainBatches,
@@ -142,7 +143,7 @@ function markAllTabsDirty() {
 const selectedMetrics = new Set(["weight"]);
 let weightChartRange = "all";
 let calReportRange = "7d";
-let batchDetailsExpanded = true;
+let batchDetailsExpanded = false;
 let batchDraft = null; // Set of slot ids while the dish picker is open
 const foodSearchCache = new Map();
 let lastFoodResults = [];
@@ -713,9 +714,7 @@ function renderPhaseTimelineAndSuggestion(includeMeta = false) {
     }
     if (dashBanner && dashTxt && dashApplyBtn && dashDismissBtn) {
       const snoozed = isPhaseSuggestionSnoozed(metaPhase, s.nextPhase);
-      dashTxt.innerHTML = msgHtml;
-      dashApplyBtn.textContent = s.ctaLabel;
-      dashApplyBtn.dataset.nextPhase = s.nextPhase || "";
+      dashTxt.textContent = s.title;
       dashDismissBtn.dataset.nextPhase = s.nextPhase || "";
       dashBanner.classList.toggle("hidden", snoozed);
     }
@@ -760,23 +759,36 @@ function dayTypeLabel(type) {
   return type === "train" ? "Training" : type === "off" ? "Off" : "Jour moyen";
 }
 
+function renderTodayRemaining(target, todayMeals) {
+  const sum = (key) => todayMeals.reduce((s, m) => s + (m[key] || 0), 0);
+  const eatenKcal = sum("kcal");
+  const pct = (eaten, goal) => `${goal > 0 ? Math.min(100, (eaten / goal) * 100) : 0}%`;
+  const setTxt = (id, txt) => { document.getElementById(id).textContent = txt; };
+
+  const leftKcal = target ? Math.round(target.kcal - eatenKcal) : 0;
+  setTxt("kpiKcalLabel", !target ? "Calories cibles" : leftKcal < 0 ? "Au-dessus de la cible" : "Il vous reste");
+  setTxt("kpiKcal", target ? `${formatInt(Math.abs(leftKcal))} kcal` : "—");
+  setTxt("kpiSub", target ? target.sub : "Chargez une sauvegarde ou configurez votre profil");
+  setTxt("dashTodayTxt", target
+    ? `${formatInt(eatenKcal)} / ${formatInt(target.kcal)} kcal enregistrées (${dayTypeLabel(dayType)})`
+    : `${formatInt(eatenKcal)} kcal enregistrées aujourd'hui (profil non configuré)`);
+  document.getElementById("dashTodayBar").style.width = pct(eatenKcal, target ? target.kcal : 0);
+
+  [["P", "p"], ["L", "l"], ["G", "g"]].forEach(([id, key]) => {
+    const eaten = Math.round(sum(key));
+    const left = target ? target[key] - eaten : 0;
+    setTxt(`kpi${id}`, !target ? "—" : left < 0 ? `+${-left} g` : `${left} g`);
+    setTxt(`kpi${id}Sub`, target ? `${eaten} / ${target[key]} g` : "—");
+    document.getElementById(`dashBar${id}`).style.width = pct(eaten, target ? target[key] : 0);
+  });
+}
+
 function renderMealsProgressOnly(calc) {
   const todayYmd = getTodayYmd();
   const activeTarget = getTargetForDate(calc, dayType, todayYmd, todayYmd);
   const todayMeals = getMealsForDate(todayYmd);
-  const todayKcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
-  const label = dayTypeLabel(dayType);
 
-  if (!activeTarget) {
-    document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
-    document.getElementById("dashTodayBar").style.width = "0%";
-  } else {
-    const targetKcal = activeTarget.kcal;
-    const todayPct = targetKcal > 0 ? Math.min(100, (todayKcal / targetKcal) * 100) : 0;
-    document.getElementById("dashTodayTxt").textContent =
-      `${formatInt(todayKcal)} / ${formatInt(targetKcal)} kcal enregistrées (${label})`;
-    document.getElementById("dashTodayBar").style.width = todayPct + "%";
-  }
+  renderTodayRemaining(activeTarget, todayMeals);
 
   if (activeTab !== "log") return;
 
@@ -823,41 +835,56 @@ function renderShellAndBanners(calc = computeTargets(profile, metaPhase)) {
 
 function renderBrandAndDashboard() {
   const calc = computeTargets(profile, metaPhase);
-  const activeTarget = renderShellAndBanners(calc);
+  renderShellAndBanners(calc);
 
-  document.getElementById("pillAvg").textContent = "Jour moyen";
-  document.getElementById("pillTrain").textContent = `Training (${profile.trainDays}×/sem)`;
-  document.getElementById("pillOff").textContent = `Off (${7 - profile.trainDays}×/sem)`;
   document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
     const isActive = p.dataset.type === dayType;
     p.classList.toggle("active", isActive);
     p.setAttribute("aria-pressed", String(isActive));
   });
 
-  if (!activeTarget) {
-    document.getElementById("kpiKcal").textContent = "—";
-    document.getElementById("kpiSub").textContent = "Chargez une sauvegarde ou configurez votre profil";
-    document.getElementById("kpiP").textContent = "—";
-    document.getElementById("kpiPSub").textContent = "—";
-    document.getElementById("kpiL").textContent = "—";
-    document.getElementById("kpiLSub").textContent = "—";
-    document.getElementById("kpiG").textContent = "—";
-    document.getElementById("kpiGSub").textContent = "—";
-    renderMealsProgressOnly(null);
-    return;
-  }
-
-  document.getElementById("kpiKcal").textContent = `${formatInt(activeTarget.kcal)} kcal`;
-  document.getElementById("kpiSub").textContent = activeTarget.sub;
-  document.getElementById("kpiP").textContent = `${activeTarget.p} g`;
-  document.getElementById("kpiPSub").textContent = `~${formatDec(activeTarget.p / profile.weightKg, 1)} g/kg (stable)`;
-  document.getElementById("kpiL").textContent = `${activeTarget.l} g`;
-  document.getElementById("kpiLSub").textContent = `~${formatDec(activeTarget.l / profile.weightKg, 1)} g/kg · huiles pesées`;
-  document.getElementById("kpiG").textContent = `${activeTarget.g} g`;
-  document.getElementById("kpiGSub").textContent = dayType === "avg" ? "Variable d'ajustement" : (dayType === "train" ? "Majorés autour des séances" : "Ajustés au repos");
-
+  renderQuickWeigh();
   renderMealsProgressOnly(calc);
 }
+
+// Shown only when a weigh-in is due; corrections are made in Mesures.
+function renderQuickWeigh() {
+  const due = isWeighInDue(measures);
+  document.getElementById("quickWeighForm").classList.toggle("hidden", !due);
+  if (!due) return;
+  const last = getMeasuresChronological().at(-1);
+  document.getElementById("quickWeighLast").textContent = last ? `dernière : ${formatDec(last.weight, 1)} kg` : "";
+}
+
+document.getElementById("quickWeighForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("quickWeighInput");
+  const applyMeasures = (next) => {
+    measures = next;
+    invalidateMeasuresCache();
+    const saved = persistState(["measures"]);
+    markTabsDirty("dash", "meta", "measures");
+    renderActiveTab(true);
+    return saved.ok;
+  };
+  let entry;
+  try {
+    entry = validateMeasureEntry({ date: getTodayYmd(), weight: input.value }, measures.length);
+  } catch (err) {
+    toast(err.message);
+    input.focus();
+    return;
+  }
+  input.value = "";
+  const ok = applyMeasures([...measures, entry]);
+  document.getElementById("goToLogBtn").focus({ preventScroll: true }); // the card just disappeared
+  toast(`Pesée ${ok ? "enregistrée" : "non enregistrée"} : ${formatDec(entry.weight, 1)} kg`, {
+    actionLabel: "Annuler",
+    onAction: () => {
+      if (applyMeasures(measures.filter(m => m.id !== entry.id))) toast("Pesée annulée");
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Profile & Calculator Tab
@@ -1205,7 +1232,7 @@ function renderTab(id) {
   if (id === "dash") {
     renderBrandAndDashboard();
   } else if (id === "meta") {
-    syncPhasePills("meta");
+    syncPhasePills();
     renderPhaseTimelineAndSuggestion(true);
     if (!profileFormDirty) {
       fillProfileForm(profile);
@@ -1351,38 +1378,25 @@ document.querySelectorAll("#dayTypeSelector .pill").forEach(p => {
 // ---------------------------------------------------------------------------
 // Phases, Menu & Batch Cooking
 // ---------------------------------------------------------------------------
-function syncPhasePills(scope = null) {
-  const phase = getActivePhase(metaPhase);
-  const targets = scope === "meta"
-    ? ["metaPhasePills"]
-    : scope === "menu"
-      ? ["menuPhasePills"]
-      : scope === "batch"
-        ? ["batchPhasePills"]
-        : ["metaPhasePills", "menuPhasePills", "batchPhasePills"];
-  targets.forEach(cid => {
-    const container = document.getElementById(cid);
-    if (!container) return;
-    if (!container.children.length) {
-      container.innerHTML = META_PHASE_ORDER.map(id => {
-        const p = META_PHASES[id];
-        return `<button class="pill" data-phase="${escapeHtml(p.id)}" type="button">${escapeHtml(p.label)}</button>`;
-      }).join("");
-    }
-    container.querySelectorAll("[data-phase]").forEach(btn => {
-      const isActive = btn.dataset.phase === metaPhase;
-      btn.classList.toggle("active", isActive);
-      btn.setAttribute("aria-pressed", String(isActive));
-    });
+function syncPhasePills() {
+  const container = document.getElementById("metaPhasePills");
+  if (!container.children.length) {
+    container.innerHTML = META_PHASE_ORDER.map(id => {
+      const p = META_PHASES[id];
+      return `<button class="pill" data-phase="${escapeHtml(p.id)}" type="button">${escapeHtml(p.label)}</button>`;
+    }).join("");
+  }
+  container.querySelectorAll("[data-phase]").forEach(btn => {
+    const isActive = btn.dataset.phase === metaPhase;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
   });
-  if (!scope || scope === "menu") {
-    const menuHint = document.getElementById("menuPhaseHint");
-    if (menuHint) menuHint.textContent = phase.desc;
-  }
-  if (!scope || scope === "batch") {
-    const batchHint = document.getElementById("batchPhaseHint");
-    if (batchHint) batchHint.textContent = phase.desc;
-  }
+}
+
+function renderPhaseLine(scope) {
+  const phase = getActivePhase(metaPhase);
+  document.getElementById(`${scope}PhaseBadge`).textContent = `Phase : ${phase.label}`;
+  document.getElementById(`${scope}PhaseHint`).textContent = phase.desc;
 }
 
 function setMetaPhase(phaseId) {
@@ -1399,15 +1413,16 @@ function setMetaPhase(phaseId) {
   if (saved.ok) toast(`Phase appliquée : ${META_PHASES[phaseId].shortLabel}`);
 }
 
-document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", (e) => {
-  const next = e.currentTarget.dataset.nextPhase || "";
-  if (next) setMetaPhase(next);
-  else {
-    switchTab("meta");
-    const defEl = document.getElementById("pDeficitTrain");
-    if (defEl) defEl.focus();
-  }
-});
+// The home banner only names the suggestion; Plan shows the reason next to the phase choice.
+function openPlanPhases() {
+  switchTab("meta");
+  const pills = document.getElementById("metaPhasePills");
+  pills.scrollIntoView({ block: "center" });
+  const active = pills.querySelector(".active");
+  if (active) active.focus({ preventScroll: true });
+}
+document.getElementById("applyPhaseSuggestionBtn").addEventListener("click", openPlanPhases);
+document.querySelectorAll("[data-goto-plan]").forEach(btn => btn.addEventListener("click", openPlanPhases));
 document.getElementById("metaApplyPhaseBtn").addEventListener("click", (e) => {
   const next = e.currentTarget.dataset.nextPhase || "";
   if (next) setMetaPhase(next);
@@ -1428,14 +1443,9 @@ document.getElementById("phaseStartDateInput").addEventListener("change", (e) =>
   if (saved.ok) toast("Date de début de phase mise à jour");
 });
 
-["metaPhasePills", "menuPhasePills", "batchPhasePills"].forEach(cid => {
-  const el = document.getElementById(cid);
-  if (!el) return;
-  el.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-phase]");
-    if (!btn) return;
-    setMetaPhase(btn.dataset.phase);
-  });
+document.getElementById("metaPhasePills").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-phase]");
+  if (btn) setMetaPhase(btn.dataset.phase);
 });
 
 function renderMenuCards(rot) {
@@ -1733,18 +1743,23 @@ function renderBatchChecklist(rot) {
       : `<label class="batch-step-head"><input type="checkbox" data-step-id="${escapeHtml(s.id)}" ${checkedSteps[s.id] ? "checked" : ""} />${headTxt}</label>`;
     return `<div class="batch-step-card">${head}${s.extraHtml}</div>`;
   }).join("");
+  if (!batchDetailsExpanded) {
+    // Only the next recipe to cook is open
+    const next = [...document.querySelectorAll("#batchChecklist details.recipe-inline")].find(d => d.querySelector("input:not(:checked)"));
+    if (next) next.open = true;
+  }
   updateBatchProgressOnly();
 }
 
 function renderMenuTab() {
-  syncPhasePills("menu");
+  renderPhaseLine("menu");
   const rot = getActiveMenuRotation(rotationIdx);
   renderMenuCards(rot);
   renderCoursesJson(rot);
 }
 
 function renderBatchTab() {
-  syncPhasePills("batch");
+  renderPhaseLine("batch");
   const rot = getActiveMenuRotation(rotationIdx);
   const picking = batchSelection === null || batchDraft !== null;
   document.getElementById("batchPicker").classList.toggle("hidden", !picking);
@@ -2727,14 +2742,15 @@ function renderMeasureRowHtml(m) {
     </tr>`;
   }
   const leanVal = getMeasureLeanKg(m);
-  const lean = leanVal > 0 ? formatDec(leanVal, 1) : "—";
+  const lean = leanVal > 0 ? `${formatDec(leanVal, 1)} kg` : "—";
+  const metricCell = (label, txt) => `<td role="cell" data-label="${label}" class="nums metric${txt === "—" ? " is-empty" : ""}">${txt}</td>`;
   return `<tr role="row">
     <td role="cell" data-label="Date" class="nums">${escapeHtml(m.date)}</td>
     <td role="cell" data-label="Poids" class="nums"><strong>${formatDec(m.weight, 1)} kg</strong></td>
-    <td role="cell" data-label="MG %" class="nums">${m.fat ? formatDec(m.fat, 1) + " %" : "—"}</td>
-    <td role="cell" data-label="Muscle %" class="nums">${m.muscle ? formatDec(m.muscle, 1) + " %" : "—"}</td>
-    <td role="cell" data-label="Maigre (kg)" class="nums">${lean}</td>
-    <td role="cell" data-label="Eau %" class="nums">${m.water ? formatDec(m.water, 1) + " %" : "—"}</td>
+    ${metricCell("MG", m.fat ? formatDec(m.fat, 1) + " %" : "—")}
+    ${metricCell("Muscle", m.muscle ? formatDec(m.muscle, 1) + " %" : "—")}
+    ${metricCell("Maigre", lean)}
+    ${metricCell("Eau", m.water ? formatDec(m.water, 1) + " %" : "—")}
     <td role="cell" data-label="Action">
       <div class="row-actions">
         <button class="row-btn" type="button" data-edit-measure="${escapeHtml(m.id)}" aria-label="Modifier la mesure" title="Modifier">✎</button>
@@ -2743,6 +2759,9 @@ function renderMeasureRowHtml(m) {
     </td>
   </tr>`;
 }
+
+const MEASURES_PREVIEW = 14;
+let showAllMeasures = false;
 
 function renderMeasuresTable() {
   renderMeasureSummary();
@@ -2754,9 +2773,18 @@ function renderMeasuresTable() {
     document.getElementById("measureTable").innerHTML =
       `<tr role="row"><td role="cell" colspan="7" class="muted" style="text-align:center;padding:18px;">Aucune pesée enregistrée. Ajoutez votre première mesure ci-dessus.</td></tr>`;
   } else {
-    document.getElementById("measureTable").innerHTML = sorted.map(renderMeasureRowHtml).join("");
+    document.getElementById("measureTable").innerHTML = (showAllMeasures ? sorted : sorted.slice(0, MEASURES_PREVIEW)).map(renderMeasureRowHtml).join("");
   }
+  const moreBtn = document.getElementById("moreMeasuresBtn");
+  moreBtn.classList.toggle("hidden", showAllMeasures || sorted.length <= MEASURES_PREVIEW);
+  moreBtn.textContent = `Voir les ${sorted.length} pesées`;
 }
+
+document.getElementById("moreMeasuresBtn").addEventListener("click", () => {
+  showAllMeasures = true;
+  renderMeasuresTable();
+  document.querySelectorAll("#measureTable [data-edit-measure]")[MEASURES_PREVIEW]?.focus();
+});
 
 function renderChart() {
   renderWeightChart({

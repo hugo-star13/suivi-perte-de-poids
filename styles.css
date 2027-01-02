@@ -1157,3 +1157,61 @@ button.star-btn.is-fav {
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
 }
 
+
+/* Home screen */
+.banner.compact { padding: 8px 12px; gap: 8px; flex-wrap: nowrap; }
+.banner.compact p { min-width: 0; }
+.banner.compact > button, .banner.compact .pill-row { flex-shrink: 0; }
+.kpi-lg { font-size: 2.3rem; line-height: 1.1; }
+.btn-block { display: block; width: 100%; margin-top: 14px; }
+.today-grid { align-items: start; row-gap: 0; }
+.today-macros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.today-macros .bar { height: 6px; margin: 4px 0; }
+.segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--border-control); border-radius: 12px; overflow: hidden; }
+.segmented .pill { border: 0; border-radius: 0; background: var(--surface); padding: 9px 4px; }
+.segmented .pill + .pill { border-left: 1px solid var(--border-control); }
+.segmented .pill.active { background: var(--accent); }
+.segmented .pill:focus-visible { outline-offset: -4px; outline-color: currentColor; }
+.quick-weigh-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 8px; }
+.quick-weigh-head label { font-weight: 600; }
+.card-details { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 14px; }
+.card-details.flat { border-color: var(--border-control); border-radius: 10px; margin-bottom: 12px; }
+.card-details.flat:last-child { margin-bottom: 0; }
+.phase-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 12px; }
+.link-btn { background: none; border: 0; padding: 4px 0; color: var(--accent); font-size: 0.84rem; font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+/* Compact history rows: one line for the entry, one for the values that were filled in */
+@media (max-width: 480px) {
+  #mealList tr:not(.meal-slot-header, .inline-edit-row),
+  #measureTable tr:not(.inline-edit-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    padding: 4px 0 4px 12px;
+    margin-bottom: 6px;
+  }
+  #mealList td:not([colspan]), #measureTable td:not([colspan]) { display: block; padding: 2px 0; border: 0; text-align: left; }
+  #mealList td[data-label="Action"] { margin-left: auto; }
+  #mealList .row-actions, #measureTable .row-actions { gap: 0; }
+  #mealList td::before, #measureTable td:not(.metric)::before { content: none; }
+  #mealList td.nums { font-size: 0.78rem; white-space: nowrap; }
+  #mealList td[data-label="Kcal"]::after { content: " kcal"; }
+  #measureTable td.metric::before { margin-right: 4px; }
+  #measureTable td.is-empty { display: none; }
+  #mealList td[data-label="Repas"] { flex: 1 0 100%; padding-top: 6px; }
+  #mealList td[data-label="P / L / G"], #measureTable td[data-label="Poids"] { flex: 1; }
+  #measureTable td[data-label="Action"] { order: 1; }
+  #measureTable td.metric { order: 3; font-size: 0.8rem; padding-bottom: 6px; }
+  #measureTable tr:not(.inline-edit-row)::after { content: ""; order: 2; flex-basis: 100%; }
+}
+
+/* Comfortable touch targets on phones and tablets */
+@media (max-width: 899px), (pointer: coarse) {
+  button.action, button.secondary, button.danger, .pill, .link-btn, .toast-action,
+  button.del-btn, button.row-btn, button.icon-nav-btn, button.star-btn,
+  .inline-edit-actions button, .recipe-inline > summary, .checkbox-row,
+  .saved-food-chip > button.chip-load, .saved-food-chip > button.chip-del,
+  input:not([type="checkbox"]), select { min-height: 44px; }
+  button.del-btn, button.row-btn, button.icon-nav-btn, button.star-btn, .saved-food-chip > button.chip-del { min-width: 44px; }
+}

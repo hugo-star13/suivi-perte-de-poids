@@ -22,7 +22,8 @@ import {
   evaluatePhaseTimeline,
   computeTargets,
   clampMealName,
-  getTargetForDate
+  getTargetForDate,
+  isWeighInDue
 } from "../js/calculator.js";
 import {
   mainBatches,
@@ -1676,4 +1677,14 @@ test("the backup sent to the Gist keeps its format and carries no local-only key
     "batchSelection", "checkedSteps", "dayType", "meals", "measures", "metaPhase",
     "phaseStartedAt", "profile", "rotationIdx", "savedFoods"
   ]);
+});
+
+test("isWeighInDue allows two weigh-ins a week, three days apart", () => {
+  const on = (...dates) => dates.map(date => ({ date, weight: 80 }));
+  assert.equal(isWeighInDue([], "2026-12-31"), true);
+  assert.equal(isWeighInDue(on("2026-12-31"), "2026-12-31"), false);
+  assert.equal(isWeighInDue(on("2026-12-29"), "2026-12-31"), false);
+  assert.equal(isWeighInDue(on("2026-12-28"), "2026-12-31"), true); // Monday then Thursday
+  assert.equal(isWeighInDue(on("2026-12-21", "2026-12-24"), "2026-12-28"), true); // next Monday
+  assert.equal(isWeighInDue(on("2026-12-25", "2026-12-28"), "2026-12-31"), false); // would be a third
 });
