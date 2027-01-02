@@ -33,8 +33,7 @@ export function formatMacrosBadge(m) {
   return `~${formatInt(m.kcal)} kcal · ${m.p}P / ${m.l}L / ${m.g}G`;
 }
 
-export function getTodayYmd() {
-  const now = new Date();
+export function getTodayYmd(now = new Date()) {
   const y = String(now.getFullYear());
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");

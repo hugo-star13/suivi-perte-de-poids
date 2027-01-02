@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "suivi-poids-";
-const CACHE_NAME = "suivi-poids-v7";
+const CACHE_NAME = "suivi-poids-v8-5dc8fd94";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -27,7 +27,8 @@ const PRECACHE_ASSETS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      // "reload" skips the HTTP cache, so every file comes from the same deployment
+      .then((cache) => cache.addAll(PRECACHE_ASSETS.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -52,45 +53,13 @@ self.addEventListener("fetch", (event) => {
   const basePath = new URL("./", self.location.href).pathname;
   if (!url.pathname.startsWith(basePath)) return;
 
-  if (req.mode === "navigate") {
-    event.respondWith((async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2500);
-      try {
-        const res = await fetch(req, { signal: ctrl.signal });
-        clearTimeout(timer);
-        if (res && res.ok && res.type === "basic") {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-        }
-        return res;
-      } catch (_) {
-        clearTimeout(timer);
-        const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(req, { ignoreSearch: true });
-        if (cached) return cached;
-        return (await cache.match("./index.html")) || Response.error();
-      }
-    })());
-    return;
-  }
-
+  // Cache first for everything: the page and its modules always belong to the same version.
+  // An update is downloaded whole by the next service worker, then used at the following launch.
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await cache.match(req, { ignoreSearch: true });
-    const fetchPromise = fetch(req).then((res) => {
-      if (res && res.ok && res.type === "basic") {
-        const clone = res.clone();
-        cache.put(req, clone).catch(() => {});
-      }
-      return res;
-    }).catch(() => null);
-
-    if (cached) {
-      event.waitUntil(fetchPromise);
-      return cached;
-    }
-    const netRes = await fetchPromise;
-    return netRes || Response.error();
+    const cached = await cache.match(req, { ignoreSearch: true })
+      || (req.mode === "navigate" ? await cache.match("./index.html") : null);
+    if (cached) return cached;
+    return fetch(req).catch(() => Response.error());
   })());
 });

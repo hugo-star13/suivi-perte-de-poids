@@ -24,6 +24,7 @@ import {
   validateMeasureEntry,
   updateMealEntry,
   updateMeasureEntry,
+  clampMealName,
   cloneMealEntry,
   cloneMealsForDate,
   getMeasureLeanKg,
@@ -31,7 +32,8 @@ import {
   getProfileMusclePct,
   computeWeightTrendSummary,
   evaluatePhaseTimeline,
-  computeTargets
+  computeTargets,
+  getTargetForDate
 } from "./calculator.js";
 import {
   mainBatches,
@@ -82,6 +84,9 @@ import {
   flushPendingIdbSync,
   hydrateFromIdbIfEmpty,
   restoreFromIdbMirror,
+  readSafetyCopy,
+  archiveIdbMirror,
+  getRejectedEntries,
   clearIdbMirror,
   requestPersistentStorage,
   buildBackupObject,
@@ -498,22 +503,27 @@ document.getElementById("closeScannerBtn").addEventListener("click", () => scann
 document.getElementById("scannerModal").addEventListener("click", (e) => {
   if (e.target.id === "scannerModal") scannerController.stop(true);
 });
+// Returns true when midnight passed since the last check.
+function syncCurrentDay() {
+  const todayNow = getTodayYmd();
+  if (todayNow === lastKnownTodayYmd) return false;
+  const logDateEl = document.getElementById("logDate");
+  const mDateEl = document.getElementById("mDate");
+  if (logDateEl && logDateEl.value === lastKnownTodayYmd) logDateEl.value = todayNow;
+  if (mDateEl && mDateEl.value === lastKnownTodayYmd) mDateEl.value = todayNow;
+  lastKnownTodayYmd = todayNow;
+  dayType = loadInitialDayType();
+  markTabsDirty("dash", "meta", "log");
+  return true;
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     scannerController.stop(false);
     flushPendingIdbSync();
     return;
   }
-  const todayNow = getTodayYmd();
-  if (todayNow !== lastKnownTodayYmd) {
-    const logDateEl = document.getElementById("logDate");
-    const mDateEl = document.getElementById("mDate");
-    if (logDateEl && logDateEl.value === lastKnownTodayYmd) logDateEl.value = todayNow;
-    if (mDateEl && mDateEl.value === lastKnownTodayYmd) mDateEl.value = todayNow;
-    lastKnownTodayYmd = todayNow;
-    markTabsDirty("dash", "meta", "log");
-    renderActiveTab(false);
-  }
+  if (syncCurrentDay()) renderActiveTab(false);
 });
 window.addEventListener("pagehide", () => {
   scannerController.stop(false);
@@ -746,11 +756,16 @@ function renderBanners(calc) {
   }
 }
 
-function renderMealsProgressOnly(activeTarget) {
+function dayTypeLabel(type) {
+  return type === "train" ? "Training" : type === "off" ? "Off" : "Jour moyen";
+}
+
+function renderMealsProgressOnly(calc) {
   const todayYmd = getTodayYmd();
+  const activeTarget = getTargetForDate(calc, dayType, todayYmd, todayYmd);
   const todayMeals = getMealsForDate(todayYmd);
   const todayKcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
-  const label = dayType === "train" ? "Training" : dayType === "off" ? "Off" : "Jour moyen";
+  const label = dayTypeLabel(dayType);
 
   if (!activeTarget) {
     document.getElementById("dashTodayTxt").textContent = `${formatInt(todayKcal)} kcal enregistrées aujourd'hui (profil non configuré)`;
@@ -777,10 +792,11 @@ function renderMealsProgressOnly(activeTarget) {
     document.getElementById("kcalBar").style.width = "0%";
     return;
   }
-  const targetKcal = activeTarget.kcal;
+  const targetKcal = getTargetForDate(calc, dayType, selYmd, todayYmd).kcal;
+  const selLabel = dayTypeLabel(selYmd === todayYmd ? dayType : "avg");
   const selPct = targetKcal > 0 ? Math.min(100, (selKcal / targetKcal) * 100) : 0;
   document.getElementById("kcalSummary").textContent =
-    `${formatInt(selKcal)} / ${formatInt(targetKcal)} kcal (${label}) · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G`;
+    `${formatInt(selKcal)} / ${formatInt(targetKcal)} kcal (${selLabel}) · ${Math.round(selP)}P / ${Math.round(selL)}L / ${Math.round(selG)}G`;
   document.getElementById("kcalBar").style.width = selPct + "%";
 }
 
@@ -840,7 +856,7 @@ function renderBrandAndDashboard() {
   document.getElementById("kpiG").textContent = `${activeTarget.g} g`;
   document.getElementById("kpiGSub").textContent = dayType === "avg" ? "Variable d'ajustement" : (dayType === "train" ? "Majorés autour des séances" : "Ajustés au repos");
 
-  renderMealsProgressOnly(activeTarget);
+  renderMealsProgressOnly(calc);
 }
 
 // ---------------------------------------------------------------------------
@@ -980,6 +996,7 @@ function renderCalculatorPreview(prof) {
     document.getElementById("calcKcalAvg").textContent = "—";
     const emptyRow4 = `<tr role="row"><td role="cell" colspan="4" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
     const emptyRow6 = `<tr role="row"><td role="cell" colspan="6" class="muted" style="text-align:center;padding:14px;">Renseignez votre profil ci-dessus ou restaurez une sauvegarde (.json) pour calculer vos cibles.</td></tr>`;
+    document.getElementById("calcFloorNote").classList.add("hidden");
     document.getElementById("macroSplitBody").innerHTML = emptyRow4;
     document.getElementById("cyclicSplitBody").innerHTML = emptyRow6;
     document.getElementById("metaPlanBody").innerHTML = emptyRow4;
@@ -991,6 +1008,9 @@ function renderCalculatorPreview(prof) {
     : calc.bmrMethod;
   document.getElementById("calcTdee").textContent = `${formatInt(calc.tdee)} kcal`;
   document.getElementById("calcTdeeMode").textContent = calc.hasManualTdee ? "Manuel" : "Auto (BMR × activité)";
+  const floorNote = document.getElementById("calcFloorNote");
+  floorNote.classList.toggle("hidden", !calc.raisedToMacros);
+  floorNote.textContent = `Cible relevée à ${formatInt(calc.minKcal)} kcal minimum : c'est le total de vos protéines, de vos lipides et de 50 g de glucides. Le déficit réel est donc plus faible que celui demandé${calc.minKcal > calc.tdee ? ", et dépasse même votre maintenance : baissez les protéines ou les lipides (g/kg)" : ""}.`;
   const fmtDef = (d) => d >= 0 ? `-${formatInt(d)}` : `+${formatInt(Math.abs(d))}`;
   document.getElementById("calcDeficit").textContent = `${fmtDef(calc.deficit)} kcal/j`;
   document.getElementById("calcDeficitSub").textContent = `Training ${fmtDef(calc.deficitTrain)} / Off ${fmtDef(calc.deficitOff)} kcal`;
@@ -1005,9 +1025,9 @@ function renderCalculatorPreview(prof) {
   `;
 
   document.getElementById("cyclicSplitBody").innerHTML = `
-    <tr role="row"><td role="cell" data-label="Journée"><strong>Jour moyen</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.avg.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.avg.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.avg.p} g</td><td role="cell" data-label="L" class="nums">${calc.avg.l} g</td><td role="cell" data-label="G" class="nums">${calc.avg.g} g</td></tr>
-    <tr role="row"><td role="cell" data-label="Journée"><strong>Training (${calc.trainDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.train.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.train.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.train.p} g</td><td role="cell" data-label="L" class="nums">${calc.train.l} g</td><td role="cell" data-label="G" class="nums">${calc.train.g} g</td></tr>
-    <tr role="row"><td role="cell" data-label="Journée"><strong>Off (${calc.offDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">-${formatInt(calc.off.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.off.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.off.p} g</td><td role="cell" data-label="L" class="nums">${calc.off.l} g</td><td role="cell" data-label="G" class="nums">${calc.off.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Jour moyen</strong></td><td role="cell" data-label="Déficit" class="nums">${fmtDef(calc.avg.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.avg.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.avg.p} g</td><td role="cell" data-label="L" class="nums">${calc.avg.l} g</td><td role="cell" data-label="G" class="nums">${calc.avg.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Training (${calc.trainDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">${fmtDef(calc.train.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.train.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.train.p} g</td><td role="cell" data-label="L" class="nums">${calc.train.l} g</td><td role="cell" data-label="G" class="nums">${calc.train.g} g</td></tr>
+    <tr role="row"><td role="cell" data-label="Journée"><strong>Off (${calc.offDays}×/sem)</strong></td><td role="cell" data-label="Déficit" class="nums">${fmtDef(calc.off.deficit)}</td><td role="cell" data-label="Cible" class="nums">${formatInt(calc.off.kcal)} kcal</td><td role="cell" data-label="P" class="nums">${calc.off.p} g</td><td role="cell" data-label="L" class="nums">${calc.off.l} g</td><td role="cell" data-label="G" class="nums">${calc.off.g} g</td></tr>
   `;
 
   const midWeight = (prof.weightKg + prof.targetWeightKg) / 2;
@@ -1166,6 +1186,19 @@ function renderBackupMeta() {
     tokenEl.value = savedToken;
     if (remEl) remEl.checked = Boolean(savedToken);
   }
+  renderRecoveryCard();
+}
+
+async function renderRecoveryCard() {
+  const rejected = getRejectedEntries().length;
+  const copy = await readSafetyCopy("beforeReset");
+  document.getElementById("recoveryCard").classList.toggle("hidden", !rejected && !copy);
+  document.getElementById("restoreBeforeResetBtn").classList.toggle("hidden", !copy);
+  document.getElementById("exportRejectedBtn").classList.toggle("hidden", !rejected);
+  document.getElementById("recoveryTxt").textContent = [
+    copy ? `Copie d'avant la remise à zéro : ${copy.data.meals.length} repas, ${copy.data.measures.length} pesée(s).` : "",
+    rejected ? `${rejected} entrée(s) illisible(s) mise(s) de côté : elles ne sont plus dans vos listes, mais vous pouvez les exporter.` : ""
+  ].filter(Boolean).join(" ");
 }
 
 function renderTab(id) {
@@ -1201,6 +1234,7 @@ function renderTab(id) {
 }
 
 let tableWrapResizeTimer = null;
+let lastChartViewportW = window.innerWidth;
 
 function syncScrollableTableWraps() {
   if (typeof document === "undefined") return;
@@ -1229,6 +1263,11 @@ window.addEventListener("resize", () => {
   tableWrapResizeTimer = setTimeout(() => {
     tableWrapResizeTimer = null;
     syncScrollableTableWraps();
+    if (window.innerWidth === lastChartViewportW) return;
+    lastChartViewportW = window.innerWidth;
+    markTabsDirty("log", "measures");
+    if (activeTab === "log") renderCalorieReport();
+    if (activeTab === "measures") renderChart();
   }, 120);
 });
 
@@ -1244,6 +1283,7 @@ function renderActiveTab(force = false) {
 
 function switchTab(id, isUserNav = true) {
   if (isUserNav) userInteractedOnStartup = true;
+  syncCurrentDay();
   if (id !== "log") scannerController.stop(false);
   activeTab = id;
   document.querySelectorAll("section.tab").forEach(s => s.classList.remove("active"));
@@ -1265,7 +1305,14 @@ function switchTab(id, isUserNav = true) {
 
 document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 document.getElementById("goToCalcBtn").addEventListener("click", () => switchTab("meta"));
-document.getElementById("goToLogBtn").addEventListener("click", () => switchTab("log"));
+document.getElementById("goToLogBtn").addEventListener("click", () => {
+  const logDateEl = document.getElementById("logDate");
+  if (logDateEl.value !== getTodayYmd()) {
+    logDateEl.value = getTodayYmd();
+    markTabsDirty("log");
+  }
+  switchTab("log");
+});
 document.getElementById("goToBatchFromMenuBtn").addEventListener("click", () => switchTab("batch"));
 
 document.getElementById("welcomeRestoreBtn").addEventListener("click", () => {
@@ -1803,7 +1850,8 @@ document.getElementById("resetBatchBtn").addEventListener("click", () => {
 document.getElementById("genMenuBtn").addEventListener("click", () => {
   rotationIdx++;
   setBatchSelection(null);
-  const saved = persistState(["rotationIdx", "batchSelection"]);
+  checkedSteps = {}; // ticks belong to the previous dishes
+  const saved = persistState(["rotationIdx", "batchSelection", "checkedSteps"]);
   markTabsDirty("menu", "batch", "log");
   renderActiveTab(true);
   if (saved.ok) toast("Nouvelle rotation générée");
@@ -2040,7 +2088,7 @@ function renderMealRowHtml(m) {
 
 function renderMeals() {
   const calc = computeTargets(profile, metaPhase);
-  renderMealsProgressOnly(calc ? (calc[dayType] || calc.avg) : null);
+  renderMealsProgressOnly(calc);
   const selYmd = getSelectedLogDate();
   const dayMeals = getMealsForDate(selYmd);
   if (editingMealId && !dayMeals.some(m => m.id === editingMealId)) {
@@ -2106,7 +2154,17 @@ document.getElementById("copyYesterdayBtn").addEventListener("click", () => {
   const saved = persistState(["meals"]);
   markTabsDirty("dash");
   renderMeals();
-  if (saved.ok) toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier`);
+  const clonedIds = new Set(cloned.map(m => m.id));
+  toast(`${cloned.length} repas copié${cloned.length > 1 ? "s" : ""} depuis hier${saved.ok ? "" : " (non enregistré)"}`, {
+    actionLabel: "Annuler",
+    onAction: () => {
+      meals = meals.filter(m => !clonedIds.has(m.id));
+      const undone = persistState(["meals"]);
+      markTabsDirty("dash", "log");
+      renderActiveTab(true);
+      if (undone.ok) toast("Copie annulée");
+    }
+  });
 });
 
 function saveInlineMealEdit(id, rowEl) {
@@ -2117,7 +2175,7 @@ function saveInlineMealEdit(id, rowEl) {
   };
   try {
     const nextMeals = updateMealEntry(meals, id, {
-      name: getVal("name"),
+      name: clampMealName(getVal("name")),
       slot: getVal("slot"),
       kcal: getVal("kcal"),
       p: getVal("p"),
@@ -2215,7 +2273,7 @@ document.getElementById("mealList").addEventListener("keydown", (e) => {
 });
 
 document.getElementById("addMealBtn").addEventListener("click", () => {
-  const name = document.getElementById("mealName").value.trim();
+  const name = clampMealName(document.getElementById("mealName").value);
   const kcalRaw = document.getElementById("mealKcal").value.trim();
   const pRaw = document.getElementById("mealP").value.trim();
   const lRaw = document.getElementById("mealL").value.trim();
@@ -2511,7 +2569,7 @@ document.getElementById("foodSearchResults").addEventListener("click", (e) => {
   meals.push({
     id: `ml_${dateStr}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date: dateStr,
-    name: `${item.name} (${unitTxt})`,
+    name: clampMealName(item.name, ` (${unitTxt})`),
     kcal: m.kcal,
     p: Math.min(500, Math.max(0, Math.round(m.prot))),
     l: Math.min(500, Math.max(0, Math.round(m.fat))),
@@ -2891,14 +2949,15 @@ document.getElementById("addMeasureBtn").addEventListener("click", () => {
 // Backup, Restore & Optional Encrypted GitHub Gist Sync
 // ---------------------------------------------------------------------------
 function applyBackupObject(obj) {
-  const valid = validateBackupObject(obj, profile, dayType);
+  const valid = validateBackupObject(obj, profile, "avg");
   const hasExistingData = !isDemoMode && (profile.configured || meals.length > 0 || measures.length > 0);
   if (hasExistingData && !confirm("Remplacer les données locales actuelles par cette sauvegarde ?")) {
     document.getElementById("backupStatus").textContent = "Restauration annulée.";
     return false;
   }
   profile = valid.profile;
-  dayType = valid.dayType;
+  // A Training / Off choice only holds for the day the backup was made
+  dayType = getTodayYmd(new Date(valid.exportedAt)) === getTodayYmd() ? valid.dayType : "avg";
   metaPhase = valid.metaPhase;
   phaseStartedAt = valid.phaseStartedAt || "";
   rotationIdx = valid.rotationIdx;
@@ -2943,11 +3002,9 @@ function recordExportTimestamp() {
   renderActiveTab(true);
 }
 
-function exportBackupFile() {
-  const payload = buildBackupObject(getStateSnapshot());
+function downloadJson(payload, filename) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const filename = "suivi_poids_" + getTodayYmd() + ".json";
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -2955,6 +3012,11 @@ function exportBackupFile() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportBackupFile() {
+  const filename = "suivi_poids_" + getTodayYmd() + ".json";
+  downloadJson(buildBackupObject(getStateSnapshot()), filename);
   recordExportTimestamp();
   document.getElementById("backupStatus").textContent = "Sauvegarde téléchargée (" + filename + ").";
   toast("Sauvegarde .json téléchargée");
@@ -2966,16 +3028,7 @@ function exportQuarantinedRawFile() {
     toast("Aucune donnée en quarantaine à exporter");
     return;
   }
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const filename = "suivi_poids_quarantaine_" + getTodayYmd() + ".json";
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadJson(payload, "suivi_poids_quarantaine_" + getTodayYmd() + ".json");
   toast("Données brutes exportées (.json)");
 }
 
@@ -3000,7 +3053,16 @@ document.getElementById("quarantineRestoreIdbBtn").addEventListener("click", asy
     toast("Données restaurées depuis le miroir local");
   }
 });
-document.getElementById("quarantineClearBtn").addEventListener("click", () => {
+document.getElementById("quarantineClearBtn").addEventListener("click", async () => {
+  const copy = await readSafetyCopy();
+  const names = formatStorageKeyLabels(getQuarantinedEntries().map(entry => entry.key));
+  if (!confirm(copy
+    ? `Effacer les données endommagées (${names}) ? Une copie saine existe (${copy.data.meals.length} repas, ${copy.data.measures.length} pesées) : « Restaurer (miroir local) » la récupère tout de suite. Si vous continuez, elle restera disponible dans l'onglet Sauvegarde.`
+    : `Effacer les données endommagées (${names}) ? Aucune copie saine n'a été trouvée : exportez d'abord les données brutes si vous voulez les garder.`)) return;
+  if (copy && !(await archiveIdbMirror())) {
+    toast("Copie saine impossible à mettre de côté : remise à zéro annulée");
+    return;
+  }
   clearQuarantinedKeys({ removeCorruptValues: true });
   userInteractedOnStartup = true;
   const saved = persistState();
@@ -3008,8 +3070,19 @@ document.getElementById("quarantineClearBtn").addEventListener("click", () => {
     flushPendingIdbSync();
   }
   renderStorageHealthBanners();
-  renderBrandAndDashboard();
+  markAllTabsDirty();
+  renderActiveTab(true);
   if (saved.ok) toast("Clés corrompues effacées, sauvegarde réactivée");
+});
+document.getElementById("restoreBeforeResetBtn").addEventListener("click", async () => {
+  const copy = await readSafetyCopy("beforeReset");
+  if (!copy || !applyBackupObject(copy)) return;
+  lastBackupIso = copy.exportedAt; // this copy never left the device, so it is not a new backup
+  persistState(["lastBackupIso"]);
+  renderActiveTab(true);
+});
+document.getElementById("exportRejectedBtn").addEventListener("click", () => {
+  downloadJson(getRejectedEntries(), "suivi_poids_entrees_illisibles_" + getTodayYmd() + ".json");
 });
 document.getElementById("triggerImportBtn").addEventListener("click", () => {
   document.getElementById("importFileInput").click();
@@ -3238,10 +3311,15 @@ async function initAppState() {
   const logDateEl = document.getElementById("logDate");
   if (logDateEl && !logDateEl.value) logDateEl.value = lastKnownTodayYmd;
   activeTab = "dash";
+  const rejectedBefore = getRejectedEntries().length;
   reloadFromStorage(false);
   switchTab("dash", false);
   requestPersistentStorage();
   registerServiceWorker();
+  const rejectedCount = getRejectedEntries().length;
+  if (rejectedCount > rejectedBefore) {
+    toast(`${rejectedCount - rejectedBefore} entrée(s) illisible(s) mise(s) de côté (onglet Sauvegarde)`, { durationMs: 6000 });
+  }
 
   const isLocallyEmpty = !profile.configured && meals.length === 0 && measures.length === 0 && savedFoods.length === 0 && !isDemoMode;
   const restored = isLocallyEmpty ? await hydrateFromIdbIfEmpty() : false;

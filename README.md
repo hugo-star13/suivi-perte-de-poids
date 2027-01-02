@@ -18,7 +18,7 @@ Application web autonome (HTML / CSS / ES Modules natifs, sans bundler ni serveu
 
 - [index.html](index.html) : structure sémantique et modales.
 - [styles.css](styles.css) : design system clair/sombre (`prefers-color-scheme`), WCAG AA et layout mobile 360 px.
-- [sw.js](sw.js) : Service Worker (`suivi-poids-v1`) mettant l'app en cache pour un usage hors ligne.
+- [sw.js](sw.js) : Service Worker servant toujours la page et son code depuis le même cache (usage hors ligne). Le nom du cache se termine par une empreinte des fichiers, contrôlée par `tests/verify.py` : une mise à jour est téléchargée en arrière-plan, puis utilisée au lancement suivant.
 - `js/` : `utils.js`, `calculator.js`, `recipes.js`, `off.js`, `storage.js`, `charts.js`, `scanner.js`, `sync.js`, `demo.js`, `app.js`.
 - `assets/` : logo vectoriel `icon.svg` + icônes PNG `180`, `192`, `512` et `maskable-512`.
 - `tests/` & `.github/workflows/ci.yml` : vérifications statiques/confidentialité (`tests/verify.py`), tests unitaires Node (`tests/logic.test.mjs`) et tests E2E Playwright Chromium Desktop & Mobile (`tests/e2e.spec.mjs`).

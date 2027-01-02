@@ -189,7 +189,7 @@ section.tab.active { display: block; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .grid-2 { display: grid; gap: 14px; grid-template-columns: 1fr; }
 .grid > *, .grid-2 > * { min-width: 0; }
-.grid-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); align-items: end; }
+.grid-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

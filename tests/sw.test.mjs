@@ -25,6 +25,7 @@ function createSwHarness({
 
   const deletedCaches = [];
   const openedCaches = [];
+  const precacheModes = [];
   let globalCacheMatchCalls = 0;
 
   function makeCacheHandle(name) {
@@ -34,7 +35,9 @@ function createSwHarness({
     const entries = cacheStore.get(name);
     return {
       async addAll(urls) {
-        for (const u of urls) {
+        for (const r of urls) {
+          const u = typeof r === "string" ? r : r.url;
+          if (typeof r !== "string") precacheModes.push(r.cache);
           entries.set(u, new Response(`precached:${u}`, { status: 200 }));
         }
       },
@@ -90,13 +93,23 @@ function createSwHarness({
     fetch: fetchImpl,
     URL,
     Response,
-    Request,
+    Request: class extends Request {
+      constructor(url, init) {
+        super(new URL(url, swUrl), init);
+      }
+    },
     AbortController,
     setTimeout,
     clearTimeout
   });
 
   vm.runInContext(swSource, context, { filename: "sw.js" });
+
+  async function dispatchInstall() {
+    const waitPromises = [];
+    for (const fn of listeners.get("install") || []) fn({ waitUntil: (p) => waitPromises.push(p) });
+    await Promise.all(waitPromises);
+  }
 
   async function dispatchActivate() {
     const waitPromises = [];
@@ -134,6 +147,8 @@ function createSwHarness({
   }
 
   return {
+    precacheModes,
+    dispatchInstall,
     dispatchActivate,
     dispatchFetch,
     deletedCaches,
@@ -234,4 +249,25 @@ test("fetch handles in-scope asset requests using CACHE_NAME only", async () => 
   assert.equal(harness.getGlobalCacheMatchCalls(), 0);
   assert.ok(harness.openedCaches.includes(CURRENT_CACHE));
   assert.equal(await result.response.text(), "/* suivi css */");
+});
+
+test("page and modules are served from the same precache even when the network has a newer page", async () => {
+  const base = "https://hugo-star13.github.io/suivi-perte-de-poids/";
+  const harness = createSwHarness({ fetchImpl: async () => new Response("newer deployment", { status: 200 }) });
+  await harness.dispatchInstall();
+  assert.ok(harness.precacheModes.length > 10);
+  assert.ok(harness.precacheModes.every(mode => mode === "reload"), "precache must bypass the HTTP cache");
+
+  const page = await harness.dispatchFetch({ method: "GET", mode: "navigate", url: base });
+  const code = await harness.dispatchFetch({ method: "GET", mode: "cors", url: `${base}js/app.js` });
+  assert.equal(await page.response.text(), `precached:${base}`);
+  assert.equal(await code.response.text(), `precached:${base}js/app.js`);
+});
+
+test("the GitHub API used by the Gist backup is never intercepted", async () => {
+  const harness = createSwHarness();
+  for (const url of ["https://api.github.com/gists", "https://gist.githubusercontent.com/x/raw/file.json"]) {
+    const result = await harness.dispatchFetch({ method: "GET", mode: "cors", url });
+    assert.equal(result.fetchIntercepted, false);
+  }
 });

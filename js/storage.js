@@ -1,10 +1,11 @@
-import { isValidCalendarDate, dedupeEntriesById } from "./utils.js";
+import { getTodayYmd, isValidCalendarDate, dedupeEntriesById } from "./utils.js";
 import {
   DEFAULT_PROFILE,
   META_PHASES,
   validateProfile,
   validateMeasureEntry,
-  validateMealEntry
+  validateMealEntry,
+  clampMealName
 } from "./calculator.js";
 import { normalizeSavedFood } from "./off.js";
 import { normalizeBatchSelection } from "./recipes.js";
@@ -12,6 +13,7 @@ import { normalizeBatchSelection } from "./recipes.js";
 export const STORAGE_KEYS = {
   profile: "seche_profile",
   dayType: "seche_day_type",
+  dayTypeDate: "seche_day_type_date",
   metaPhase: "seche_meta_phase",
   phaseStartedAt: "seche_phase_started_at",
   phaseSuggestDismissed: "seche_phase_suggest_dismissed",
@@ -26,7 +28,8 @@ export const STORAGE_KEYS = {
   demoMode: "seche_demo_mode",
   backupRemindDismissedAt: "seche_backup_remind_dismissed",
   gistToken: "seche_gist_token",
-  gistId: "seche_gist_id"
+  gistId: "seche_gist_id",
+  rejectedEntries: "seche_rejected_entries"
 };
 
 export const SYNC_STORAGE_KEYS = new Set([
@@ -48,6 +51,7 @@ export const SYNC_STORAGE_KEYS = new Set([
 const WIPE_STORAGE_KEYS = [
   STORAGE_KEYS.profile,
   STORAGE_KEYS.dayType,
+  STORAGE_KEYS.dayTypeDate,
   STORAGE_KEYS.metaPhase,
   STORAGE_KEYS.phaseStartedAt,
   STORAGE_KEYS.phaseSuggestDismissed,
@@ -62,12 +66,14 @@ const WIPE_STORAGE_KEYS = [
   STORAGE_KEYS.demoMode,
   STORAGE_KEYS.backupRemindDismissedAt,
   STORAGE_KEYS.gistToken,
-  STORAGE_KEYS.gistId
+  STORAGE_KEYS.gistId,
+  STORAGE_KEYS.rejectedEntries
 ];
 
 const IDB_NAME = "suivi_poids_db";
 const IDB_STORE = "kv";
 const IDB_KEY = "snapshot_v1";
+const IDB_BEFORE_RESET_KEY = "snapshot_before_reset";
 
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const MAX_BACKUP_MEALS = 10000;
@@ -242,7 +248,9 @@ export function loadInitialProfile() {
 
 export function loadInitialDayType() {
   const dt = safeStorageGet(STORAGE_KEYS.dayType);
-  return (dt === "avg" || dt === "train" || dt === "off") ? dt : "avg";
+  // Training / Off is a choice for one day: it falls back to the average the next day.
+  const isToday = safeStorageGet(STORAGE_KEYS.dayTypeDate) === getTodayYmd();
+  return isToday && (dt === "train" || dt === "off") ? dt : "avg";
 }
 
 export function loadInitialMetaPhase() {
@@ -259,24 +267,40 @@ export function loadInitialRotationIdx() {
   return Math.max(0, Math.floor(Number(safeStorageGet(STORAGE_KEYS.rotation) || 0) || 0));
 }
 
-export function loadInitialMeals() {
-  const saved = safeStorageGetJson(STORAGE_KEYS.meals, []);
+const withClampedName = (m) => (m && typeof m.name === "string") ? { ...m, name: clampMealName(m.name) } : m;
+
+export function getRejectedEntries() {
+  const saved = safeStorageGetJson(STORAGE_KEYS.rejectedEntries, []);
+  return Array.isArray(saved) ? saved : [];
+}
+
+// Entries refused on load vanish from their list at the next save: keep the raw value aside first.
+function keepRejectedEntries(list, entries) {
+  if (!entries.length) return;
+  const kept = getRejectedEntries();
+  const known = new Set(kept.map(r => JSON.stringify(r)));
+  const fresh = entries.map(entry => ({ list, entry })).filter(r => !known.has(JSON.stringify(r)));
+  if (fresh.length) safeStorageSet(STORAGE_KEYS.rejectedEntries, JSON.stringify([...kept, ...fresh]));
+}
+
+function loadValidEntries(key, list, idPrefix, validate) {
+  const saved = safeStorageGetJson(key, []);
   if (!Array.isArray(saved)) return [];
   const out = [];
+  const rejected = [];
   saved.forEach((m, idx) => {
-    try { out.push(validateMealEntry(m, idx)); } catch (_) {}
+    try { out.push(validate(m, idx)); } catch (_) { rejected.push(m); }
   });
-  return dedupeEntriesById(out, "ml");
+  keepRejectedEntries(list, rejected);
+  return dedupeEntriesById(out, idPrefix);
+}
+
+export function loadInitialMeals() {
+  return loadValidEntries(STORAGE_KEYS.meals, "meals", "ml", (m, idx) => validateMealEntry(withClampedName(m), idx));
 }
 
 export function loadInitialMeasures() {
-  const saved = safeStorageGetJson(STORAGE_KEYS.measures, []);
-  if (!Array.isArray(saved)) return [];
-  const out = [];
-  saved.forEach((m, idx) => {
-    try { out.push(validateMeasureEntry(m, idx)); } catch (_) {}
-  });
-  return dedupeEntriesById(out, "m");
+  return loadValidEntries(STORAGE_KEYS.measures, "measures", "m", validateMeasureEntry);
 }
 
 export function loadInitialSteps() {
@@ -333,6 +357,7 @@ const STATE_KEY_WRITERS = {
     writeOrSkip(STORAGE_KEYS.profile, JSON.stringify(state.profile));
   },
   dayType: (state, writeOrSkip) => {
+    safeStorageSet(STORAGE_KEYS.dayTypeDate, getTodayYmd());
     writeOrSkip(STORAGE_KEYS.dayType, state.dayType);
   },
   metaPhase: (state, writeOrSkip) => {
@@ -640,11 +665,11 @@ function isLocalStateEmpty() {
   return true;
 }
 
-async function readValidatedIdbSnapshot() {
+async function readValidatedIdbSnapshot(key = IDB_KEY) {
   const db = await openIdb();
   const snap = await new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, "readonly");
-    const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+    const req = tx.objectStore(IDB_STORE).get(key);
     req.onsuccess = () => resolve(req.result || null);
     req.onerror = () => reject(req.error);
   });
@@ -656,7 +681,7 @@ async function readValidatedIdbSnapshot() {
     (Array.isArray(snap.savedFoods) && snap.savedFoods.length > 0)
   );
   if (!hasData) return null;
-  const valid = validateBackupObject({
+  const backup = {
     app: "plan-alimentaire-seche",
     version: 2,
     exportedAt: snap.lastBackupIso || "",
@@ -672,8 +697,36 @@ async function readValidatedIdbSnapshot() {
       batchSelection: snap.batchSelection || null,
       savedFoods: Array.isArray(snap.savedFoods) ? snap.savedFoods : []
     }
-  }, DEFAULT_PROFILE, "avg");
-  return { snap, valid };
+  };
+  return { snap, backup, valid: validateBackupObject(backup, DEFAULT_PROFILE, "avg") };
+}
+
+// "mirror": current safety copy. "beforeReset": the one set aside by archiveIdbMirror().
+export async function readSafetyCopy(which = "mirror") {
+  try {
+    const res = await readValidatedIdbSnapshot(which === "beforeReset" ? IDB_BEFORE_RESET_KEY : IDB_KEY);
+    return res ? res.backup : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function archiveIdbMirror() {
+  try {
+    const db = await openIdb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => { if (req.result) store.put(req.result, IDB_BEFORE_RESET_KEY); };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error("IndexedDB write error"));
+      tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+    });
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function writeValidatedSnapshotToLocal(valid, lastBackupIso) {
@@ -745,6 +798,7 @@ export async function clearIdbMirror() {
       await new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, "readwrite");
         tx.objectStore(IDB_STORE).delete(IDB_KEY);
+        tx.objectStore(IDB_STORE).delete(IDB_BEFORE_RESET_KEY);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error("IndexedDB delete error"));
         tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
@@ -808,7 +862,7 @@ export function validateBackupObject(obj, fallbackProfile = DEFAULT_PROFILE, fal
   if (d.rotationIdx !== undefined && (!Number.isFinite(Number(d.rotationIdx)) || Number(d.rotationIdx) < 0)) {
     throw new Error("'rotationIdx' invalide.");
   }
-  const cleanMeals = dedupeEntriesById(d.meals.map((m, idx) => validateMealEntry(m, idx)), "ml");
+  const cleanMeals = dedupeEntriesById(d.meals.map((m, idx) => validateMealEntry(withClampedName(m), idx)), "ml");
   const cleanMeasures = dedupeEntriesById(d.measures.map((m, idx) => validateMeasureEntry(m, idx)), "m");
   const cleanSteps = {};
   if (d.checkedSteps && typeof d.checkedSteps === "object" && !Array.isArray(d.checkedSteps)) {
